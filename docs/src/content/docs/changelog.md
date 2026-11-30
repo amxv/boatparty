@@ -10,7 +10,7 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
-## Unreleased
+## 0.5.4 - 2026-11-30
 
 - Layered presets now warm every configured stack and combine their stale inputs, output directories and cache directories. Built-in warm-ups explain skipped builds.
 - A base rebuild keeps recent incremental caches when the build has nothing to recompile. Configured age and free-space limits still apply.
