@@ -10,16 +10,16 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
-## Unreleased
+## 0.6.0 - 2026-12-01
 
+- Security fix: base builders were created with the project's sandbox environment attached, so a build step could write environment variables or secret files into a saved base. Builders now always start without an environment, and new members no longer start from bases built before 0.6.0. Run `boatparty base build` once per project after upgrading, or new members start blank. If your project has a sandbox environment, also delete any old base you suspect holds a secret.
+- A command that succeeded keeps its exit status when its scratch directory cannot be fully removed, for example because a mount is still busy. Cleanup stays on one filesystem and prints one warning instead of failing with "command lost".
 - Run summaries include sampled peak sandbox memory, total memory, OOM kills since the previous observation and checkout disk space. The default cache floor is 20% of disk capacity, capped at 25 GB. Environment and cache pressure warnings repeat at most once per member per UTC day.
 - Discover live standalone forwards with `url` and `status`.
-- Manage detached helpers with `service up|down|status`, use persistent scratch with `[run] state_dir = true`, and collect files repeatedly with `fetch --merge --move`.
-- Order setup and ensure steps with `before` or `after`. Set `timeout_seconds` to override their 600-second limit.
-- Creating a secrets-only environment enables secret delivery explicitly. A no-env member still needs recreation to receive secrets, even if Boat reports a new pin after a resume.
-- Base builds explicitly withhold the project environment and refuse unverified builder disks. Seed a fresh builder from a verified clean member with `base build --from MEMBER`.
-
-- Command scratch cleanup stays on one filesystem. A busy mount produces one warning and the command keeps its exit status.
+- Manage detached helpers with `service up|down|status`, use persistent scratch with `[run] state_dir = true`, and collect files repeatedly with `fetch --merge --move`. See the new long-running helpers guide.
+- Order setup and ensure steps with `before` or `after`. Steps have a documented 600-second limit that `timeout_seconds` overrides, and a timeout names the step.
+- Creating a secrets-only environment enables secret delivery explicitly. A no-env member still needs recreation to receive secrets, even if boat reports a new pin after a resume.
+- Seed a fresh base builder from a verified clean member with `base build --from MEMBER`.
 
 ## 0.5.4 - 2026-11-30
 
