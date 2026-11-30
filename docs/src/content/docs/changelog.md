@@ -10,7 +10,7 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
-## Unreleased
+## 0.6.3 - 2026-12-01
 
 - Fixed missing variables and secret files on members restored from a base. In a project with a named environment, the builder now uses a temporary, credential-disabled environment. Boatparty deletes it before warm-up. A member restored from that base can receive its own environment.
 - After upgrading a project with a 0.6.x no-env base and a named environment, preserve sandbox-only files, run `boatparty base rm`, then `boatparty base build`. Run `boatparty rm MEMBER` for each affected pool or gate member and rerun the command that uses it. New members start blank until a compatible base exists.
