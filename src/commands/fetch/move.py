@@ -9,7 +9,11 @@ import uuid
 
 action, source, archive = sys.argv[1:]
 journal = archive + ".manifest"
-source = os.path.abspath(source)
+# Journal the directory tar actually reads. Cleanup opens every ancestor
+# with O_NOFOLLOW, even if an alias used at pack time has since moved.
+# Keep the leaf itself unresolved so the regular-file policy still applies.
+parent, leaf = os.path.split(source.rstrip("/") or "/")
+source = os.path.abspath(os.path.join(os.path.realpath(parent), leaf))
 if source == "/":
     sys.exit("refusing to move /")
 
