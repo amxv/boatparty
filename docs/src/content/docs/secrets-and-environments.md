@@ -131,14 +131,23 @@ boatparty env apply             # upgrade this workspace's member
 `env apply` asks boat to move each selected member to the latest version, then checks that it really moved. Two cases need more:
 
 - **A member on a different environment** (for example after you changed `[sandbox] environment`) cannot be moved by an upgrade. It needs to be recreated.
-- **Boat sometimes leaves a selected member on its old pin.** boatparty then says so and suggests the alternatives:
+- **A scoped upgrade can leave the member on its old version.** Preserve its sandbox-only files before removing it with `boatparty rm MEMBER`. The next command creates a replacement on the configured environment. `boatparty env apply --all` makes individually scoped upgrade requests for eligible members and skips upgrading builders.
 
-```text
-boatparty: bp-app-1 needs recreation for a member-only change: boatparty rm bp-app-1, then rerun the command that uses it
-boatparty: to upgrade every sandbox on this environment instead, run boat env upgrade app
-```
+### Repairing withheld secrets after upgrading boatparty
 
-Before removing a member, fetch anything on it you still need; its next command recreates it from scratch (or from the project's [base](/docs/bases)).
+Environments created with `secret set --create` in versions 0.4.0 through 0.5.4 can have the third-party safety switch enabled alongside the secrets toggle. Boat stores the values but withholds them from sandboxes. A matching pin and a name in `secret list` can coexist with disabled delivery. Run `boatparty doctor` or `boatparty env status` in the project to check.
+
+1. Run `boatparty env status` and identify any legacy builder pinned to the named environment. Preserve needed files. To retire an old base and its builder, use `boatparty base rm`. Previously saved snapshots retain whatever files existed when saved. If a legacy build may have copied a credential, review snapshots and deployed copies and rotate the affected credential.
+2. For a project that should receive **only secrets**, use the repair command printed by doctor. With an environment named `app`, the command is:
+
+   ```bash
+   boat env set app --safe-for-third-parties false --secrets true --github false --boat-credentials false --agents-credentials false --proxy-ai-credentials false
+   ```
+
+   This creates a new version. If your environment intentionally provides other credentials, review those switches first.
+3. Run `boatparty env apply MEMBER` for each intended member, then `boatparty env status`. If the selected member still needs recreation, follow the preservation and replacement steps above. Run `boatparty base build` to replace a retired base with one built on a fresh no-env builder.
+
+**Avoid `boat env upgrade ENV` while a legacy builder is pinned to ENV.** That provider command can upgrade a stopped legacy builder. It can receive variables and files when it next resumes. A saved base is a frozen disk and does not receive new environment versions. A sandbox deployed from it has its own environment settings.
 
 ## One-off secrets: pipe
 

@@ -42,8 +42,15 @@ struct Entry {
     name: String,
     latest_version_number: u64,
     env_contents: Option<String>,
+    effective: Option<Effective>,
     pass_secrets: bool,
     safe_for_third_parties: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Effective {
+    pass_secrets: bool,
 }
 
 fn metadata(entry: Entry) -> Result<Environment, ProviderError> {
@@ -59,7 +66,9 @@ fn metadata(entry: Entry) -> Result<Environment, ProviderError> {
         id: entry.id,
         name: entry.name,
         version: entry.latest_version_number,
-        injects_secrets: entry.pass_secrets && !entry.safe_for_third_parties,
+        injects_secrets: entry.pass_secrets
+            && !entry.safe_for_third_parties
+            && entry.effective.is_none_or(|e| e.pass_secrets),
         names: entry.env_contents.as_deref().and_then(names),
     })
 }

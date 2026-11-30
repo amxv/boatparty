@@ -61,7 +61,32 @@ pub(super) fn expected_version(
     Ok(Some(env.version))
 }
 
-fn lookup(environments: Vec<Environment>, name: &str) -> Result<Environment, AppError> {
+pub(super) fn delivery_issue(env: &Environment) -> Option<(String, String)> {
+    if env.injects_secrets {
+        return None;
+    }
+    let name = &env.name;
+    let detail = format!(
+        "Secret delivery is disabled for environment {name} v{}. Stored variables and secret files are withheld from sandboxes on this version.",
+        env.version
+    );
+    let flags = "--safe-for-third-parties false --secrets true --github false --boat-credentials false --agents-credentials false --proxy-ai-credentials false";
+    let fix = if name.starts_with('-') {
+        format!("boat env set {flags} -- {name}")
+    } else {
+        format!("boat env set {name} {flags}")
+    };
+    Some((detail, fix))
+}
+
+fn warn_delivery(ctx: &Context, env: &Environment) -> Option<String> {
+    let (detail, fix) = delivery_issue(env)?;
+    let warning = format!("{detail} For secrets-only delivery run `{fix}`.");
+    ctx.out.note(format_args!("warning: {warning}"));
+    Some(warning)
+}
+
+pub(super) fn lookup(environments: Vec<Environment>, name: &str) -> Result<Environment, AppError> {
     environments
         .into_iter()
         .find(|e| e.name == name)
@@ -130,6 +155,11 @@ pub fn secret(ctx: &Context, action: &SecretAction, create: bool) -> Result<u8, 
         }
     };
     remember_names(&Store::new(&ctx.paths), project, &env)?;
+    let warning = if matches!(action, SecretAction::Set { .. }) {
+        warn_delivery(ctx, &env)
+    } else {
+        None
+    };
     let (latest, result) = match action {
         SecretAction::List => {
             let names = env.names.ok_or_else(|| {
@@ -163,6 +193,9 @@ pub fn secret(ctx: &Context, action: &SecretAction, create: bool) -> Result<u8, 
         result["ok"] = json!(true);
         result["environment"] = json!(env.name);
         result["version"] = json!(latest);
+        if matches!(action, SecretAction::Set { .. }) {
+            result["delivery_warning"] = json!(warning);
+        }
         ctx.out.document(&result);
     }
     Ok(0)
@@ -203,6 +236,7 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
                 .ok_or_else(|| AppError::config(format!("environment {name} does not exist")))
         })
         .transpose()?;
+    let delivery_warning = target.and_then(|env| warn_delivery(ctx, env));
     let latest = target.map(|env| env.version);
     if let Some(e) = target {
         remember_names(&pool.store, &pool.project, e)?;
@@ -228,7 +262,12 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
         let builder = sandbox
             .labels
             .get(crate::pool::LABEL_ROLE)
-            .is_some_and(|r| r == "builder");
+            .is_some_and(|r| r == "builder")
+            || sandbox.name.as_deref() == Some(&crate::base::builder_name(&pool.project))
+            || cache
+                .project(&pool.project)
+                .and_then(|p| p.find(&sandbox.id))
+                .is_some_and(|m| m.role == crate::state::Role::Builder);
         let (expected, latest, target) = if builder {
             (None, None, None)
         } else {
@@ -257,15 +296,12 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
             if sandbox.environment.warning(expected, latest).is_some() {
                 result = "recreate";
                 ctx.out.note(format_args!("{member} needs recreation for a member-only change: boatparty rm {member}, then rerun the command that uses it"));
-                if let Some(env) =
-                    target.filter(|e| Some(e.name.as_str()) == sandbox.environment.name.as_deref())
-                {
-                    ctx.out.note(format_args!("to upgrade every sandbox on this environment instead, run boat env upgrade {}", env.name));
-                }
             }
         }
         let names = variable_names(&sandbox.environment, &envs, cache.project(&pool.project));
-        let warning = if permanently_isolated {
+        let warning = if builder && sandbox.environment.warning(None, None).is_some() {
+            Some("Legacy builder is pinned to an environment. A global Boat upgrade can deliver secrets to it, including on resume. Preserve needed files and replace the old base and builder before a global upgrade.".into())
+        } else if permanently_isolated {
             Some("member was created with noEnv; recreation is required for secrets".into())
         } else {
             sandbox.environment.warning(expected, latest)
@@ -301,7 +337,7 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
     }
     if ctx.out.is_json() {
         ctx.out
-            .document(&json!({"ok":true,"environment":expected,"version":latest,"members":rows}));
+            .document(&json!({"ok":true,"environment":expected,"version":latest,"delivery_warning":delivery_warning,"members":rows}));
     }
     Ok(0)
 }

@@ -92,7 +92,7 @@ fn safe_creation_secret_changes_and_scoped_member_upgrade() {
                 json!({"success":true,"failed":0})
             }
             ("GET", "/sandboxes") => {
-                json!({"sandboxes":[sandbox,{"id":"bx_other","name":"bp-app-2","state":"idle","environment":"other","environmentVersion":2}]})
+                json!({"sandboxes":[sandbox,{"id":"bx_other","name":"bp-app-2","state":"idle","environment":"other","environmentVersion":2},{"id":"bx_builder","name":"bp-app-builder","state":"archived","environment":"app","environmentVersion":1}]})
             }
             ("GET", _) if path.ends_with(ID) => json!({"sandbox":sandbox}),
             _ => return Reply::json(404, "{}"),
@@ -134,6 +134,14 @@ fn safe_creation_secret_changes_and_scoped_member_upgrade() {
     assert_eq!(applied["members"][0]["action"], "upgraded");
     assert_eq!(applied["members"][0]["names"], json!(["TOKEN"]));
     assert_eq!(applied["members"][1]["action"], "recreate");
+    assert_eq!(applied["members"][2]["action"], "recreate");
+    assert!(
+        applied["members"][2]["warning"]
+            .as_str()
+            .unwrap()
+            .contains("Legacy builder")
+    );
+    assert!(applied["delivery_warning"].is_null());
     call(&["secret", "rm", "TOKEN"], None, "secret rm");
     call(&["secret", "set", "FAIL"], Some(MARKER), "error");
     call(&["secret", "set", "TOKEN", MARKER], None, "error");
@@ -143,4 +151,61 @@ fn safe_creation_secret_changes_and_scoped_member_upgrade() {
             .contains(MARKER)
     );
     assert!(!setup.home().join("state/runs.jsonl").exists());
+}
+
+#[test]
+fn disabled_secret_delivery_warns_even_when_no_member_exists() {
+    let setup = E2e::new("disabled-delivery");
+    let path = setup.repo().join("boatparty.toml");
+    let mut config = std::fs::read_to_string(&path).unwrap();
+    config.push_str("\n[sandbox]\nenvironment='app'\n");
+    std::fs::write(path, config).unwrap();
+    let boat = FakeBoat::start(|r| {
+        let value = match (r.method.as_str(), r.path.split('?').next().unwrap()) {
+            ("GET", "/environments") => {
+                json!({"environments":[{"id":"e1","name":"app","latestVersionNumber":3,"passSecrets":true,"safeForThirdParties":true,"effective":{"passSecrets":false},"envContents":"TOKEN=private-test-value"}]})
+            }
+            ("PUT", "/environments/e1/vars/TOKEN") => json!({"success":true,"versionNumber":4}),
+            ("GET", "/sandboxes") => json!({"sandboxes":[]}),
+            ("GET", "/limits") => json!({}),
+            _ => return Reply::json(404, &common::fixture("errors/404-not-found.json")),
+        };
+        Reply::json(200, &value.to_string())
+    });
+    for args in [["secret", "set", "TOKEN"].as_slice(), &["env", "status"]] {
+        let mut cmd = setup.cmd(&boat);
+        cmd.arg("--json").args(args);
+        if args[0] == "secret" {
+            cmd.write_stdin("private-test-value");
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success());
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let warning = doc["delivery_warning"]
+            .as_str()
+            .expect("reports disabled secret delivery");
+        assert!(warning.contains("boat env set app"));
+        assert!(String::from_utf8_lossy(&out.stderr).contains(warning));
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("private-test-value"));
+    }
+    let doctor = setup
+        .cmd(&boat)
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "secret_delivery")
+        .expect("doctor checked the configured environment");
+    assert_eq!(check["status"], "warn");
+    assert!(
+        check["fix"]
+            .as_str()
+            .unwrap()
+            .contains("--safe-for-third-parties false")
+    );
+    assert!(!report.to_string().contains("private-test-value"));
 }

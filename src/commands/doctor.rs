@@ -164,6 +164,9 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
                         .first()
                         .is_some_and(|check| check.status == Status::Ok);
                     checks.extend(key_checks);
+                    if usable && let Some(check) = delivery_check(ctx, provider.as_ref()) {
+                        checks.push(check);
+                    }
                     checks.push(if usable {
                         pool_check(ctx, provider.as_ref(), &account.config)
                     } else {
@@ -211,6 +214,46 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
         }
         Ok(crate::error::EXIT_TOOL_FAILURE)
     }
+}
+
+/// The environment belongs to the current workspace's resolved project file.
+fn delivery_check(ctx: &Context, provider: &dyn provider::Provider) -> Option<Check> {
+    let workspace = crate::project::Workspace::current().ok()?;
+    if !workspace.project_file().is_file() {
+        return None;
+    }
+    let project = match workspace.load_project(&ctx.paths) {
+        Ok(project) => project,
+        Err(error) => {
+            return Some(Check::fail(
+                "secret_delivery",
+                error.message(),
+                "run boatparty config validate",
+            ));
+        }
+    };
+    let name = project.environment()?;
+    let env = provider
+        .environments()
+        .map_err(AppError::from)
+        .and_then(|envs| super::env::lookup(envs, name));
+    Some(match env {
+        Ok(env) => match super::env::delivery_issue(&env) {
+            Some((detail, fix)) => Check::warn("secret_delivery", detail, fix),
+            None => Check::ok(
+                "secret_delivery",
+                format!(
+                    "environment {name} v{} enables secret delivery",
+                    env.version
+                ),
+            ),
+        },
+        Err(error) => Check::fail(
+            "secret_delivery",
+            error.message(),
+            "check [sandbox] environment and run boatparty env status",
+        ),
+    })
 }
 
 /// Reconcile every project's records with the provider's labelled

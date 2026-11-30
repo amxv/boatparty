@@ -153,4 +153,6 @@ stale_inputs = ["Cargo.lock", "rust-toolchain.toml"]
 
 New builders explicitly request `noEnv`, including in projects with a named environment. Before warming or saving the disk, boatparty checks the creation label and the provider pin. It refuses a builder with a named environment or unknown creation history. Preserve any needed files before removing an old builder. Base records created before these checks are skipped on new member creation. Rebuild on a fresh builder to publish a verified base.
 
+Before changing secret delivery or upgrading member pins, check for a legacy builder on the named environment. A provider-wide upgrade can re-pin that builder even while stopped. See [Repairing withheld secrets](/docs/secrets-and-environments#repairing-withheld-secrets-after-upgrading-boatparty).
+
 By default, the first build creates a blank builder and later builds reuse its disk. To seed a new builder, run `boatparty base build --from MEMBER` with an idle, stopped member created with verified no-environment history. The command uses a temporary saved snapshot, which requires snapshot capacity. It refuses members created with a named environment, members whose environment history is unknown and projects with an existing builder. The source disk can still contain credentials written by your own commands. Inspect it before using it as a shared base.

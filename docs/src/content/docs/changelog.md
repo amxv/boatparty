@@ -10,6 +10,10 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
+## Unreleased
+
+- `secret set`, `env status` and `doctor` warn when a project environment stores secrets but withholds them from sandboxes, and show the secrets-only repair command. Environment reports flag legacy builders that could receive secrets during a global Boat upgrade.
+
 ## 0.6.1 - 2026-12-01
 
 - 0.6.0 was tagged but never published because its macOS build failed a test. Its changes ship here, with `fetch --move` fixed for sandbox paths that pass through a symlinked directory.

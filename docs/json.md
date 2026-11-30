@@ -291,11 +291,13 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
 
 Names only. For older pins, boatparty uses locally observed names for the last 32 versions of that environment. A null names field means names are unavailable for that pin. Apply reports current, upgraded or recreate per member. Run and serve result frames and status and pool member rows include a nullable `base_warning` describing an older, blank or unknown base when a current local base exists. Status and pool members have a nullable `environment_warning`. When the project has no configured environment, `env status` reports top-level `environment` and `version` as null. A member on the provider default retains its reported `environment` (`"base"`) and `version` (`1`), with `warning: null`. `env apply` reports `current` for that member.
 
+`secret set`, `env status` and `env apply` return a nullable `delivery_warning`. When the configured environment withholds secrets, it explains how to enable secrets-only delivery. The doctor check `secret_delivery` reports the condition and repair command in the current project.
+
 #### secret set
 
 <!-- shape: secret set -->
 ```json
-{"ok":true,"environment":"ci","version":3,"key":"TOKEN"}
+{"ok":true,"environment":"ci","version":3,"key":"TOKEN","delivery_warning":null}
 ```
 
 #### secret rm
@@ -316,14 +318,14 @@ Names only. For older pins, boatparty uses locally observed names for the last 3
 
 <!-- shape: env status -->
 ```json
-{"ok": true, "environment": "ci", "version": 3, "members": [{"id":"bx_app","member":"bp-app-1","environment":"ci","version":3,"warning":null,"action":null,"names":["TOKEN"]}]}
+{"ok": true, "environment": "ci", "version": 3, "delivery_warning": null, "members": [{"id":"bx_app","member":"bp-app-1","environment":"ci","version":3,"warning":null,"action":null,"names":["TOKEN"]}]}
 ```
 
 #### env apply
 
 <!-- shape: env apply -->
 ```json
-{"ok": true, "environment": "ci", "version": 3, "members": [{"id":"bx_app","member":"bp-app-1","environment":"ci","version":3,"warning":null,"action":"upgraded","names":["TOKEN"]}]}
+{"ok": true, "environment": "ci", "version": 3, "delivery_warning": null, "members": [{"id":"bx_app","member":"bp-app-1","environment":"ci","version":3,"warning":null,"action":"upgraded","names":["TOKEN"]}]}
 ```
 
 ### status

@@ -125,6 +125,7 @@ member can discard remote writes made since that snapshot.
 ## Project environments, servers and gate files
 
 - Manage environment variables with `secret set KEY` (stdin), `secret rm KEY` and `secret list`. Add `--create` to configure a new secrets-only environment. New keys include `environment.read` and `environment.write`.
+- If secrets are stored but absent, run `boatparty doctor` in the project to check effective delivery. Preserve needed files and retire any legacy base and builder pinned to the environment before a global Boat upgrade. Use the printed secrets-only repair and `boatparty env apply MEMBER` for scoped upgrades.
 - Inspect member pins with `env status` and upgrade selected members with `env apply [MEMBER|--all]`. Status, pool, run and serve flag stale environments.
 - Built-in presets skip empty checkouts. Ensure supports `requires` and honors a passing first check.
 - `serve --forward auto:PORT` and `forward PORT --local auto` choose a free local port. Serve exports `BOATPARTY_FORWARD_URL`, `BOATPARTY_FORWARD_URLS` and `BOATPARTY_FORWARD_<REMOTEPORT>_URL` before expanding `[run.env]`.
