@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub use service::{Service, ServiceForward};
+pub use service::{ForwardKind, Service, ServiceForward};
 pub use store::Store;
 
 use crate::system;

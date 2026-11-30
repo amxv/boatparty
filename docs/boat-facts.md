@@ -599,3 +599,9 @@ With dedicated SSH supervision, both commands released their listeners after SIG
 On a default machine, the first build compiled a scratch Cargo binary and ran a Bun script that wrote an ignored marker. After changing only the Bun script, the same builder resumed. Both Cargo profiles finished in 0.00 s, and the Bun script wrote the second marker. Each snapshot produced a member with two rustc incremental `dep-graph.bin` files.
 
 The original member kept the first marker after the second save. Status, pool and run reported its older base. A newly created replacement held the second marker and reported no base warning. Both members, the builder and the named snapshot were deleted after the check.
+
+### Named pins on no-env sandboxes, December 2026
+
+A default-size scratch member created with `noEnv` was stopped and resumed with `--environment` naming a scratch environment. Boat then reported that environment and its latest version. Neither the synthetic variable nor its companion secret file arrived. A separate member created directly on the same kind of environment (secrets enabled and the third-party safety switch off) received both. A reported pin alone cannot prove secret delivery. The no-env setting is one-way. [Resume sandbox](https://docs.boat.dev/api/reference/sandboxes/resume-sandbox)
+
+Before builder isolation was fixed, a configured project sent the named environment and `noEnv: false` on builder creation. Injected files under `/home/user`, including copies a setup step makes, can enter the saved disk. A missing variable in one shell does not establish the absence of secrets on the disk.

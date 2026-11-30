@@ -346,6 +346,34 @@ pub fn idle_helper(paths: &Paths, project: &str, member_id: &str) -> Result<(), 
             provider.set_ttl(member_id, seconds)
         })
     };
+    // Multiple commands may finish while a service monitor is asleep.
+    // Let the existing process perform the next health check and TTL update.
+    let _monitor = if store
+        .load()?
+        .project(project)
+        .and_then(|p| p.find(member_id))
+        .is_some_and(|m| m.extra.contains_key("service_spec"))
+    {
+        let lock = system::private_file()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(paths.state_dir().join(format!(
+                "service-monitor-{}.lock",
+                crate::runner::content_hash(member_id.as_bytes())
+            )))
+            .map_err(|e| AppError::io("opening service monitor lock", e))?;
+        match lock.try_lock() {
+            Ok(()) => Some(lock),
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(AppError::io("locking service monitor", e));
+            }
+        }
+    } else {
+        None
+    };
     let deadline = Instant::now() + HYDRATION_WAIT;
     let limit = std::env::var(STALL_LIMIT_ENV)
         .ok()
@@ -368,6 +396,12 @@ pub fn idle_helper(paths: &Paths, project: &str, member_id: &str) -> Result<(), 
             mark_broken(&store, project, member_id, reason)?;
         }
         let healthy = sandbox.hydration.is_complete();
+        if healthy && crate::commands::services::refresh(paths, project, member_id).unwrap_or(false)
+        {
+            set_ttl(times.lease_seconds)?;
+            std::thread::sleep(times.heartbeat);
+            continue;
+        }
         if healthy || broken.is_some() || Instant::now() >= deadline {
             set_ttl(times.idle_seconds)?;
             // A command that took a lease meanwhile may have pushed its

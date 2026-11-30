@@ -6,6 +6,16 @@
 //! byte through untouched, collects events and captures the trailer, whatever
 //! the chunk boundaries.
 
+/// Bytes and sandbox-wide kernel counters. Missing measurements stay null.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Resources {
+    pub memory_peak_bytes: Option<u64>,
+    pub memory_total_bytes: Option<u64>,
+    pub oom_kills_since_last_run: Option<u64>,
+    pub disk_free_bytes: Option<u64>,
+    pub disk_floor_bytes: Option<u64>,
+}
+
 /// What the trailer reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trailer {
@@ -13,6 +23,7 @@ pub enum Trailer {
         exit_code: i32,
         tree: String,
         patch_bytes: u64,
+        resources: Resources,
         cpu_steal_percent: Option<u8>,
     },
     /// The pack assumed objects the sandbox lacks (exit 97).
@@ -154,6 +165,13 @@ impl TrailerFilter {
         Some(Trailer::Done {
             exit_code: code.parse().ok()?,
             tree: (*tree).to_string(),
+            resources: Resources {
+                memory_peak_bytes: fields.get(4).and_then(|v| v.parse().ok()),
+                memory_total_bytes: fields.get(5).and_then(|v| v.parse().ok()),
+                oom_kills_since_last_run: fields.get(6).and_then(|v| v.parse().ok()),
+                disk_free_bytes: fields.get(7).and_then(|v| v.parse().ok()),
+                disk_floor_bytes: fields.get(8).and_then(|v| v.parse().ok()),
+            },
             cpu_steal_percent: fields
                 .get(3)
                 .and_then(|n| n.parse::<u8>().ok())
@@ -198,6 +216,7 @@ mod tests {
             assert_eq!(
                 filter.result(),
                 Some(Trailer::Done {
+                    resources: Resources::default(),
                     cpu_steal_percent: None,
                     exit_code: 3,
                     tree: "deadbeef".into(),
@@ -217,6 +236,7 @@ mod tests {
             assert_eq!(
                 filter.result(),
                 Some(Trailer::Done {
+                    resources: Resources::default(),
                     cpu_steal_percent: None,
                     exit_code: 0,
                     tree: "deadbeef".into(),

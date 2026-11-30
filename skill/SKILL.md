@@ -53,7 +53,7 @@ boatparty limits                      # starts, running sandboxes, caps
 
 ## Sharing a workspace between agents
 
-- Use `boatparty url [REMOTEPORT]` to find existing serve forwards. Exit 1 means no running serve matches the workspace and optional remote port. Tool failures exit 125. `--json` includes the local URL, remote port, holder PID and start time. `status` groups servers by member.
+- Use `boatparty url [REMOTEPORT]` to find existing serve and standalone forwards. Exit 1 means no running forward matches the workspace and optional remote port. Tool failures exit 125. `--json` includes the local URL, remote port, holder PID and start time. `status` groups servers by member.
 - Run, sync and serve startup take turns in each workspace. A run holds its turn through copy-back. A waiting command reports the holder and takes its snapshot when admitted.
 - Once a serve starts, other commands can run beside it. Send edits with `boatparty sync` for the dev server to reload. Keep server-generated files in ignored directories when possible.
 - Reuse the URL if another serve holds the port. Stop the owning process to free it. Stop and release refuse busy members. Gate can run independently on its dedicated member.
@@ -132,3 +132,11 @@ member can discard remote writes made since that snapshot.
 - Creating or resuming a member prints one notice per project per UTC day when included VM time is exhausted.
 
 On a warm connection the environment check uses local observations. Run `env status` after external changes. `env apply` reports which members need recreation. `requires` paths are relative to the ensure directory and any matching file enables the step.
+
+## Long-running helpers and artifacts
+
+- Per-command RAM `TMPDIR` expires at exit. Set `[run] state_dir = true` (default false) and keep durable scratch, mounts and sockets under `$BOATPARTY_STATE_DIR`.
+- Configure `[[service]]` with name, start, check and stop. Use `service up|down|status [NAME]`. A helper gets its own session and persistent TMPDIR. Ports default to empty. `autostart = true` starts it during preparation. `keep_awake = true` keeps a healthy member running and **costs VM time**. Both default to false.
+- For repeated screenshots use `fetch --merge --move shots evidence/`. Both flags are opt-in. Merge preserves local-only files. Move removes unchanged source files only after verified installation.
+- Setup and ensure default to layered file order and 600 seconds per step. Use `before = "pnpm-install"`, `after = "tools"` or `timeout_seconds = 1800` on the step.
+- A new base builder starts blank by default. `base build --from MEMBER` requires a stopped source created without an environment and a fresh builder slot. Never seed with project credentials on disk.

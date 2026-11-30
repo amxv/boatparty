@@ -170,6 +170,7 @@ pub struct Pool<'a> {
     /// The boat environment new members attach to (`[sandbox] environment`).
     /// `None`: they get none of the account's secrets.
     pub environment: Option<String>,
+    pub builder_seed: Option<String>,
     pub auto_refresh: bool,
 }
 
@@ -194,6 +195,7 @@ impl<'a> Pool<'a> {
             workspace,
             limits,
             environment: None,
+            builder_seed: None,
             auto_refresh: false,
         }
     }

@@ -25,7 +25,7 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
         .project(&project)
         .and_then(crate::base::record)
         .map(|base| base.built_at);
-    let members = state
+    let mut members = state
         .project(&project)
         .map(|pool| pool.members.clone())
         .unwrap_or_default();
@@ -45,7 +45,7 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
         None
     });
     let mut rows = Vec::new();
-    for member in &members {
+    for member in &mut members {
         let sandbox = match &member.id {
             Some(id) => match by_id.remove(id) {
                 Some(sandbox) => Some(sandbox),
@@ -58,6 +58,28 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
             },
             None => None,
         };
+        if member.extra.contains_key("service_spec")
+            && let Some(s) = &sandbox
+            && s.state == SandboxState::Running
+        {
+            super::services::refresh(&ctx.paths, &project, &s.id)?;
+            if let Some(current) = pool
+                .store
+                .load()?
+                .project(&project)
+                .and_then(|p| p.find(&s.id))
+            {
+                member
+                    .extra
+                    .insert("services".into(), json!(super::services::observed(current)));
+            }
+        }
+        let expected = if member.role == crate::state::Role::Builder {
+            None
+        } else {
+            expected
+        };
+        let latest = expected.and(latest);
         if let Some(s) = &sandbox {
             super::env::remember(&pool.store, &project, s, expected)?;
         }
@@ -82,6 +104,7 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
                 .map(|(member, sandbox, warning)| {
                     let mut row = member_json(&ctx.paths, member, sandbox.as_ref(), &workspace);
                     row["base_warning"] = json!(crate::base::member_warning(member, current_base));
+                    row["disk_warning"] = json!(member.extra.get("disk_warning"));
                     row["environment_warning"] = json!(warning);
                     row
                 })
@@ -132,7 +155,13 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
         if let Some(warning) = crate::base::member_warning(member, current_base) {
             line.push_str(&format!("  {warning}"));
         }
+        if let Some(warning) = member.extra.get("disk_warning").and_then(Value::as_str) {
+            line.push_str(&format!("  {warning}"));
+        }
         ctx.out.text(line.trim_end());
+        for row in super::services::observed(member) {
+            ctx.out.text(super::services::summary(&row));
+        }
         for (lease, service) in crate::pool::service::services(&ctx.paths, member) {
             if service.started {
                 let urls = service
@@ -142,8 +171,14 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
                     .collect::<Vec<_>>()
                     .join(" ");
                 ctx.out.text(format_args!(
-                    "  serve (pid {}): {} {urls}",
-                    lease.pid, lease.label
+                    "  {} (pid {}): {} {urls}",
+                    if lease.kind == crate::state::LeaseKind::Serve {
+                        "serve"
+                    } else {
+                        "forward"
+                    },
+                    lease.pid,
+                    lease.label
                 ));
             }
         }
@@ -197,6 +232,7 @@ pub fn member_json(
         "name": member.name,
         "id": member.id,
         "role": member.role.as_str(),
+        "services": super::services::observed(member),
         "state": state_word(member, sandbox),
         "health": sandbox.and_then(|s| s.health.as_ref()),
         "health_reason": sandbox.and_then(|s| s.health_reason.as_ref()),

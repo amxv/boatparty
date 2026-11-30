@@ -50,7 +50,7 @@ pub const HELP: &str = "boatparty.toml (version = 1). Every key is optional exce
   [sandbox]   machine (small|default|large|xlarge), desktop (auto|keep), remote_path (the checkout; default \
 /home/user/<name>, any directory under /home/user except ~/.boatparty and ~/.cache), environment (a boat environment for new sandboxes; unset = no account secrets)
   [sync]      history (\"head\"|\"full\"), copy_back, seed, github_token (true|false)
-  [run]       ram_tmp (true|false), script (the script runner for `run <name>`, e.g. \"bun run\"), \
+  [run]       ram_tmp (true|false), state_dir (default false), script (the script runner for `run <name>`, e.g. \"bun run\"), \
 git_identity (true|false: commands commit as the local user.name and user.email), github_token \
 (true|false: git in commands authenticates to github.com over HTTPS with BOATPARTY_GITHUB_TOKEN, BOATPARTY_GITHUB_TOKEN_COMMAND or \
 `gh auth token`, served for the command's lifetime only, never stored on the sandbox; a project \
@@ -63,9 +63,11 @@ extends the value from earlier layers instead of replacing it
   [[ensure]]  name, dir, requires (any matching file enables the step), key_files, key_command, check, run: runs before a command when its key \
 (the content of key_files, relative to dir, plus key_command's output) changed since it last \
 succeeded, or when check fails. A passing first check records the initial key
+  Setup and ensure steps accept before, after and timeout_seconds (default 600).
+  [[service]] name, start, check, stop, ports, autostart (false), keep_awake (false)
   [build]     output_dirs (relative, globs allowed), floor_mtimes (true|false), cache_dirs \
 (directory names under output_dirs holding a compiler's own caches: not floored, dropped when a \
-restore left a file in them unreadable), cache_max_age_days (3), min_free_gb (25)
+restore left a file in them unreadable), cache_max_age_days (3), min_free_gb (20% of disk, capped at 25 GB)
   [base]      warm, stale_inputs, ref, auto_refresh, max_commits_behind, max_age_hours
   [gate]      command (default shell line for `gate`)
   [commands]  NAME = \"shell line\": `boatparty run NAME [args...]`
@@ -117,6 +119,8 @@ pub struct Config {
     #[serde(default)]
     pub setup: Vec<SetupStep>,
     #[serde(default)]
+    pub service: Vec<ServiceConfig>,
+    #[serde(default)]
     pub ensure: Vec<EnsureStep>,
     pub build: Build,
     #[serde(default)]
@@ -161,6 +165,7 @@ pub struct Sync {
 #[serde(deny_unknown_fields)]
 pub struct Run {
     pub ram_tmp: bool,
+    pub state_dir: bool,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// The script runner for `run <name>`, for example `"bun run"`.
@@ -176,14 +181,35 @@ pub struct Run {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetupStep {
+    pub timeout_seconds: Option<std::num::NonZeroU32>,
+    pub before: Option<String>,
+    pub after: Option<String>,
     pub name: String,
     pub check: Option<String>,
     pub run: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceConfig {
+    pub name: String,
+    pub start: String,
+    pub check: String,
+    pub stop: String,
+    #[serde(default)]
+    pub ports: Vec<std::num::NonZeroU16>,
+    #[serde(default)]
+    pub autostart: bool,
+    #[serde(default)]
+    pub keep_awake: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnsureStep {
+    pub timeout_seconds: Option<std::num::NonZeroU32>,
+    pub before: Option<String>,
+    pub after: Option<String>,
     pub name: String,
     /// Relative to the checkout; key files are relative to it.
     pub dir: Option<String>,
@@ -200,7 +226,7 @@ pub struct EnsureStep {
 #[serde(deny_unknown_fields)]
 pub struct Build {
     pub cache_max_age_days: u32,
-    pub min_free_gb: u32,
+    pub min_free_gb: Option<u32>,
     pub output_dirs: Vec<String>,
     pub floor_mtimes: bool,
     /// Names of directories under the output directories that hold a
@@ -421,8 +447,8 @@ fn defaults(project: &str) -> Table {
     let text = format!(
         "[sandbox]\ndesktop = \"auto\"\nremote_path = {remote}\n\
          [sync]\nhistory = \"head\"\ncopy_back = true\nseed = true\ngithub_token = true\n\
-         [run]\nram_tmp = true\ngit_identity = true\ngithub_token = false\n\
-         [build]\noutput_dirs = []\nfloor_mtimes = true\ncache_dirs = []\ncache_max_age_days = 3\nmin_free_gb = 25\n",
+         [run]\nram_tmp = true\nstate_dir = false\ngit_identity = true\ngithub_token = false\n\
+         [build]\noutput_dirs = []\nfloor_mtimes = true\ncache_dirs = []\ncache_max_age_days = 3\n",
         remote = Value::String(default_remote_path(project))
     );
     toml::from_str(&text).expect("the defaults parse")

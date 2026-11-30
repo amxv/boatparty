@@ -20,6 +20,7 @@ pub mod preset;
 pub mod rm;
 pub mod run;
 pub mod serve;
+pub mod services;
 mod session;
 pub mod shell;
 pub mod skill;

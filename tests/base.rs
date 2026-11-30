@@ -25,6 +25,7 @@ struct Box_ {
     state: &'static str,
     deleted: bool,
     labels: Value,
+    injected_env: bool,
 }
 
 #[derive(Default)]
@@ -34,6 +35,7 @@ struct World {
     snapshots: BTreeMap<String, (String, u32)>,
     /// The builder's files never become complete.
     hydrate_never: bool,
+    inject_builder_env: bool,
     /// What the next save ends as.
     save_ends: String,
     created: u32,
@@ -52,6 +54,7 @@ fn sandbox_json(id: &str, sandbox: &Box_, hydrated: bool) -> Value {
     json!({
         "id": id, "name": sandbox.name, "state": sandbox.state, "hydrated": hydrated,
         "labels": sandbox.labels,
+        "environment": sandbox.injected_env.then_some("named-secrets"),
         "type": "default", "archiveAfter": "2026-11-15T12:15:00Z",
     })
 }
@@ -131,6 +134,7 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
                     state: "idle",
                     deleted: false,
                     labels: body["labels"].clone(),
+                    injected_env: world.inject_builder_env,
                 };
                 let json = sandbox_json(&id, &sandbox, true);
                 world.sandboxes.insert(id, sandbox);
@@ -355,6 +359,7 @@ fn a_build_runs_its_steps_in_order_and_records_the_base() {
     assert!(lines[create].contains("\"boatparty.role\":\"builder\""));
     assert!(lines[create].contains("\"name\":\"bp-app-builder\""));
     assert!(!lines[create].contains("\"from\""));
+    assert!(!lines[create].contains("\"environment\""));
     let run = position(&lines, create, "ssh-run");
     let settle = position(&lines, run, "ssh-settle");
     let hydration = position(&lines, settle, "provider GET /sandboxes/bx_b");
@@ -418,6 +423,30 @@ fn a_build_runs_its_steps_in_order_and_records_the_base() {
     #[cfg(target_os = "linux")]
     assert!(unused.exists());
     assert_eq!(world.lock().unwrap().created, 1);
+}
+
+#[test]
+fn a_named_builder_pin_blocks_warm_and_save_even_after_a_no_env_request() {
+    let setup = project("base-isolation");
+    let world = world();
+    world.lock().unwrap().inject_builder_env = true;
+    let boat = boat(&setup, world);
+    let result = setup
+        .cmd(&boat)
+        .args(["--json", "base", "build"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(125));
+    assert_eq!(
+        json_of(&result.stdout)["error"]["code"],
+        "base_build_failed"
+    );
+    assert!(
+        !setup
+            .event_lines()
+            .iter()
+            .any(|s| s == "ssh-run" || s.starts_with("provider POST /saved-snapshots"))
+    );
 }
 
 #[test]

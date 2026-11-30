@@ -417,7 +417,16 @@ pub(super) fn run(
     let member = pool.modify(&member, |member| {
         member.last_used_at = system::now_ms();
         member.environment = Some(sandbox.environment.clone());
-        member.expected_environment = pool.environment.clone();
+        if sandbox.environment.warning(None, None).is_some() {
+            member
+                .extra
+                .insert("had_environment".into(), serde_json::json!(true));
+        }
+        member.expected_environment = if member.role == Role::Builder {
+            None
+        } else {
+            pool.environment.clone()
+        };
         member.recovery.restoring = !sandbox.hydration.is_complete();
     })?;
     Ok(Up {
@@ -520,11 +529,14 @@ fn create(
 ) -> Result<(Sandbox, Member, Option<BaseRecord>), AppError> {
     let mut base = base_for(pool, member.role)?;
     if let Some(record) = &base
-        && let Ok(None) = pool.provider.saved_snapshot(&record.snapshot)
+        && !pool
+            .provider
+            .saved_snapshot(&record.snapshot)?
+            .is_some_and(|s| s.source_id.as_ref() == Some(&record.builder_id))
     {
         // Removed outside boatparty: start blank rather than fail.
         pool.out.note(format_args!(
-            "the base {} no longer exists at the provider; creating {} without it (`boatparty              base build` makes a new one)",
+            "the provider has no matching verified base {}; creating {} without it (`boatparty base build` makes a new one)",
             record.snapshot, member.name
         ));
         base = None;
@@ -594,7 +606,11 @@ fn create(
                 no_env: environment.is_none(),
                 environment,
                 idempotency_key: record.borrow().create_key.clone(),
-                from: base.as_ref().map(|base| base.snapshot.clone()),
+                from: if member.role == Role::Builder {
+                    pool.builder_seed.clone()
+                } else {
+                    base.as_ref().map(|base| base.snapshot.clone())
+                },
             };
             let result = wait::retry(CREATE_RETRY, create_retryable, || {
                 let result = pool.provider.create(&request);
@@ -617,6 +633,12 @@ fn create(
     let record = record.into_inner();
     match result {
         Ok(sandbox) => {
+            if fresh && (record.role == Role::Builder || pool.environment.is_none()) {
+                pool.modify(&record, |m| {
+                    m.extra
+                        .insert("no_env_created_id".into(), serde_json::json!(sandbox.id));
+                })?;
+            }
             if pool.auto_refresh
                 && let Some(base) = &base
                 && let Err(error) = crate::commands::base::refresh::spawn(pool, base.built_at)

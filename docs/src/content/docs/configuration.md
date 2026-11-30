@@ -64,7 +64,7 @@ output_dirs = ["target", "web/.next"]
 floor_mtimes = true
 cache_dirs = ["incremental"]
 cache_max_age_days = 3
-min_free_gb = 25
+# min_free_gb = 25  # optional fixed floor in GB
 
 [base]
 warm = "cargo build --locked --all-targets"
@@ -122,6 +122,7 @@ See [Sync and copy-back](/docs/sync-and-copy-back).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `state_dir` | boolean | `false` | Set `state_dir = true` to create and export `BOATPARTY_STATE_DIR` for persistent scratch in steps, commands and shells |
 | `ram_tmp` | bool | `true` | Give each command a private, in-memory `TMPDIR`, removed when it ends |
 | `script` | string | unset (the `node`, `pnpm` and `bun` presets set it) | The script runner for `boatparty run NAME` when `[commands]` has no NAME, for example `"npm run"` |
 | `git_identity` | bool | `true` | Commands commit as the local `user.name` and `user.email` |
@@ -152,6 +153,8 @@ Steps that prepare a machine, run before the first command after each boot of th
 | `name` | string | Required. Letters, digits, `-` and `_`. Layers merge steps by name |
 | `check` | string | A shell command; when it succeeds, the step is skipped |
 | `run` | string | Required. The shell commands to run |
+| `before` / `after` | string | Unset by default. Add `before = "pnpm-install"` or `after = "tools"` to order enabled steps in this section. Missing names and cycles fail validation |
+| `timeout_seconds` | positive integer | Defaults to 600. Set `timeout_seconds = 1800` for a long installation |
 | `enabled` | bool | `false` switches off a step an earlier layer (a preset) defined |
 
 ## [[ensure]]
@@ -167,9 +170,15 @@ Steps that keep dependencies current, run before a command when their inputs cha
 | `key_command` | string | A shell command whose output is added to the key, typically a tool version (`node --version`) |
 | `check` | string | A shell command; when it fails, the step runs even if the key did not change |
 | `run` | string | Required. The shell commands to run |
+| `before` / `after` | string | Unset by default. Add `before = "pnpm-install"` or `after = "tools"` to order enabled steps in this section. Missing names and cycles fail validation |
+| `timeout_seconds` | positive integer | Defaults to 600. Set `timeout_seconds = 1800` for a long installation |
 | `enabled` | bool | `false` switches off a step an earlier layer defined |
 
 An ensure step runs when its key changed since it last succeeded, or when its `check` fails. On the very first run, a passing `check` records the key and skips the step. See [Presets and steps](/docs/presets#steps).
+
+## [[service]]
+
+The default service list is empty. Each service requires `name`, `start`, `check` and `stop`. Optional `ports` defaults to `[]`. Set `autostart = true` to check readiness before runs or `keep_awake = true` to keep a healthy service running past the idle deadline. Both switches default to false. Keep-awake consumes billable VM time. See [Long-running helpers, devices and artifacts](/docs/long-running-helpers).
 
 ## [build]
 
@@ -179,7 +188,7 @@ An ensure step runs when its key changed since it last succeeded, or when its `c
 | `floor_mtimes` | bool | `true` | After each command, round modification times in `output_dirs` down to whole seconds, so a restore that truncates them does not trigger rebuilds |
 | `cache_dirs` | list of strings | `[]` | Names of directories under `output_dirs` holding a compiler's own caches (such as `incremental`). They are not floored, and are dropped when a restore left a file in them unreadable |
 | `cache_max_age_days` | integer | `3` | After a run, remove cache entries untouched for this many days. `0` disables age-based removal |
-| `min_free_gb` | integer | `25` | After a run, also remove the least recently used cache entries until the disk has this many decimal GB free. `0` disables it |
+| `min_free_gb` | integer | 20% of checkout disk capacity, capped at 25 GB | After a run, also remove the least recently used cache entries until the disk has this many decimal GB free. `0` disables it |
 
 Cache cleanup looks at matching cache directories up to four levels under each output directory. The same age and free-space settings apply after the builder’s warm-up. Settling preserves the remaining entries, including incremental caches that an up-to-date build did not touch.
 

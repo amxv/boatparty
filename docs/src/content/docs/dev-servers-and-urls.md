@@ -139,7 +139,7 @@ It is made for a second terminal or a second agent: one agent starts the server,
 | Exit status | Meaning |
 | --- | --- |
 | 0 | At least one URL was printed |
-| 1 | No running serve in this workspace matches (`boatparty: error: no running serve forward in this workspace`) |
+| 1 | No running forward in this workspace matches (`boatparty: error: no running forward in this workspace`) |
 | 125 | boatparty itself failed |
 
 With `--json` you also get the remote port, the serve process ID and its start time:
@@ -238,3 +238,5 @@ Things to know:
 ## GUI applications
 
 `serve --desktop` runs a graphical application in the sandbox's desktop session, and `boatparty desktop --open` lets you see it. See [Desktop and GUI apps](/docs/desktop).
+
+For persistent device state, service health checks and repeat artifact downloads, see [Long-running helpers, devices and artifacts](/docs/long-running-helpers).

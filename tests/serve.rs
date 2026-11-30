@@ -389,7 +389,7 @@ fn cruise_stops_the_server_within_seconds_after_its_client_is_killed() {
     }
     let missing = read(&["url", "3013"]);
     assert_eq!(missing.status.code(), Some(1));
-    assert!(text(&missing.stderr).contains("no running serve forward for remote port 3013"));
+    assert!(text(&missing.stderr).contains("no running forward for remote port 3013"));
     let first = forwards[0]["url"].as_str().unwrap();
     let listing = common::FakeBoat::start(|_| {
         common::Reply::json(200, &serde_json::json!({

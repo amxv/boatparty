@@ -100,6 +100,7 @@ impl Serve {
             .iter()
             .filter(|f| f.direction == Direction::Local)
             .map(|f| ServiceForward {
+                kind: crate::state::ForwardKind::Serve,
                 remote_port: f.target,
                 url: f.url(),
             })

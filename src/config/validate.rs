@@ -39,6 +39,12 @@ pub fn check(config: &Config, origins: &BTreeMap<String, Origin>) -> Result<(), 
         non_empty(script).map_err(|message| format!("{}: {message}", at("run.script")))?;
     }
 
+    for service in &config.service {
+        step_name(&service.name)?;
+        for command in [&service.start, &service.check, &service.stop] {
+            non_empty(command).map_err(|e| format!("service.{}: {e}", service.name))?;
+        }
+    }
     for step in &config.setup {
         let base = format!("setup.{}", step.name);
         step_name(&step.name)

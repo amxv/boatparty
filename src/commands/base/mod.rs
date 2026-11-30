@@ -27,7 +27,7 @@ use build::{phases_json, round, short};
 
 pub fn run(ctx: &Context, args: &BaseArgs) -> Result<u8, AppError> {
     match &args.action {
-        BaseAction::Build => run_build(ctx),
+        BaseAction::Build { from } => run_build(ctx, from.as_deref()),
         BaseAction::Status => status(ctx),
         BaseAction::Rm(args) => rm(ctx, args),
     }
@@ -58,12 +58,12 @@ fn lock_base(ctx: &Context, project: &str) -> Result<std::fs::File, AppError> {
     Ok(lock)
 }
 
-fn run_build(ctx: &Context) -> Result<u8, AppError> {
+fn run_build(ctx: &Context, from: Option<&str>) -> Result<u8, AppError> {
     let started = std::time::Instant::now();
     let wctx = WorkspaceContext::open(ctx)?;
     let _guard = lock_base(ctx, wctx.project.name())?;
     let interrupts = Interrupts::install()?;
-    let built = match build::build(ctx, &wctx, &interrupts) {
+    let built = match build::build(ctx, &wctx, &interrupts, from) {
         Ok(built) => built,
         Err(error) => {
             if let Some(status) = interrupts.exit_status() {

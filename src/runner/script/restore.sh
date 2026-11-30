@@ -8,7 +8,7 @@
 bp_ram_tmp=0
 bp_floor=0
 bp_cache_days=3
-bp_min_free_gb=25
+bp_min_free_gb=auto
 bp_desktop_keep=0
 bp_output_dirs=()
 bp_cache_dirs=()
@@ -70,6 +70,10 @@ is_hydrating() {
 # checkout, as inside double quotes ($HOME, $PATH, $PWD).
 apply_env() {
   local i name value
+  if [[ "${bp_state_dir:-0}" == 1 ]]; then
+    export BOATPARTY_STATE_DIR="$state/state/$project"
+    mkdir -p -m 700 "$BOATPARTY_STATE_DIR"
+  fi
   for ((i = 0; i + 1 < ${#bp_env[@]}; i += 2)); do
     name="${bp_env[$i]}"
     value="${bp_env[$((i + 1))]}"

@@ -184,6 +184,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
           "environment_warning": "env: ci v2 (expected ci v3)",
           "base_warning": null,
       "role": "pool",
+      "services": [{"name": "emulator", "ready": true, "running": true, "keep_awake": false, "ports": [5554]}],
           "state": "running",
           "affinity": "/Users/me/code/app",
           "workspace_exists": true,
@@ -327,7 +328,7 @@ Names only. For older pins, boatparty uses locally observed names for the last 3
 
 ### status
 
-A lease has a nullable `service` field. A serve records its claimed sandbox ports, local forwards, and whether its command has started.
+Each published forward has a `kind` of `serve` or `forward`. A lease has a nullable `service` field. A serve records its claimed sandbox ports, local forwards, and whether its command has started.
 
 One entry per member of this project. `state` is `starting`, `running`, `stopping`, `stopped`, `error`, `gone`, `pending` (create not answered yet) or `unknown`; `hydration` is `complete`, `in_progress` or `unknown`. `ssh` gives what scripts need to reach a member with plain `ssh -F <config> <host_alias>`. `broken` gives the reason for pending recovery. `health` and `health_reason` are the provider's last observations. A degraded tunnel permits direct SSH. After a forced restart, `restarted_from` is the Unix timestamp in seconds of the recovered snapshot. Writes made after that snapshot may have been lost. Otherwise this field is `null`. `base` summarizes the project's base snapshot.
 
@@ -341,9 +342,11 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
     {
       "name": "bp-app-1",
       "id": "bx_23456789",
+      "disk_warning": null,
       "environment_warning": "env: ci v2 (expected ci v3)",
       "base_warning": null,
       "role": "pool",
+      "services": [{"name": "emulator", "ready": true, "running": true, "keep_awake": false, "ports": [5554]}],
       "state": "running",
       "hydration": "complete",
     "health": "ok",
@@ -353,7 +356,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
       "affinity": "/Users/me/code/app",
       "this_workspace": true,
       "auto_stop_at": "2026-11-15T12:15:00Z",
-      "leases": [ { "pid": 4242, "kind": "serve", "label": "npm run dev", "started_at": 1794730331934, "service": {"ports": [3000], "forwards": [{"url": "http://localhost:51824", "remote_port": 3000}], "started": true} } ],
+      "leases": [ { "pid": 4242, "kind": "serve", "label": "npm run dev", "started_at": 1794730331934, "service": {"ports": [3000], "forwards": [{"kind": "serve", "url": "http://localhost:51824", "remote_port": 3000}], "started": true} } ],
       "bringing_up": { "pid": 4242, "started_at": 1794730331934, "step": "opening SSH connection", "since": 1794730331940, "limit_seconds": 210 },
       "ssh": {
         "host_alias": "bx_23456789",
@@ -394,6 +397,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
     "name": "bp-app-1",
     "id": "bx_23456789",
     "role": "pool",
+      "services": [{"name": "emulator", "ready": true, "running": true, "keep_awake": false, "ports": [5554]}],
     "state": "running",
     "hydration": "complete",
     "health": "ok",
@@ -403,7 +407,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
     "affinity": "/Users/me/code/app",
     "this_workspace": true,
     "auto_stop_at": "2026-11-15T12:15:00Z",
-    "leases": [ { "pid": 4242, "kind": "serve", "label": "npm run dev", "started_at": 1794730331934, "service": {"ports": [3000], "forwards": [{"url": "http://localhost:51824", "remote_port": 3000}], "started": true} } ],
+    "leases": [ { "pid": 4242, "kind": "serve", "label": "npm run dev", "started_at": 1794730331934, "service": {"ports": [3000], "forwards": [{"kind": "serve", "url": "http://localhost:51824", "remote_port": 3000}], "started": true} } ],
     "bringing_up": { "pid": 4242, "started_at": 1794730331934, "step": "opening SSH connection", "since": 1794730331940, "limit_seconds": 210 },
     "ssh": { "host_alias": "bx_23456789", "config": "/Users/me/.local/state/boatparty/ssh/bx_23456789.conf", "known_hosts": "/Users/me/.local/state/boatparty/ssh/bx_23456789.known_hosts", "configured": true },
     "created_at": 1794730331934,
@@ -449,6 +453,8 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
 
 ### run
 
+The `resources` object reports sampled sandbox memory use, OOM kills since the last same-boot observation, and checkout filesystem space in bytes. Unavailable values are null. Status members include a nullable `disk_warning` from the last observation.
+
 Frames, then this result. `queued_seconds` measures time waiting for a start budget and `waited_seconds` measures time waiting for another process to bring up this member. `recovery` names the recovery action or is null. `cpu_steal_percent` is the percentage of total CPU ticks spent in steal across the command, or null when no interval was measurable. At 15% or more boatparty reports host contention on stderr. `exit_code` is the process's exit status; `command_exit_code` is the remote command's (`null` when it never reported one, for example after a cancel). `prep_seconds` runs from the start until the command started. `warm` means no provider call was needed; `started_member` that this run created or resumed the sandbox; `retried` means the client repeated the sync after SSH failed before launch. `reattached` means the client recovered the original command's output and result after a disconnect. `failed_step` names a setup or ensure step that failed (`ensure.deps`), in which case the command did not run. `git_identity` and `github_token` say which credentials the command got. `copy_back.status` is `none`, `applied`, `conflict` (the patch is kept at `patch`), `off` (`[sync] copy_back = false`) or `failed` (with `error`); `applied` and `conflict` add `route`, how the changes came back: `ssh`, or `signed_url` for a patch above the signed-transfer threshold (512 KiB).
 
 `restore_wait_seconds` measures time spent waiting for files to finish restoring before this command. It is zero on the warm path.
@@ -467,6 +473,7 @@ Frames, then this result. `queued_seconds` measures time waiting for a start bud
   "member": { "name": "bp-app-1", "id": "bx_23456789" },
   "command": "cargo test --locked",
   "seconds": 5.7,
+  "resources": {"memory_peak_bytes": 6000000000, "memory_total_bytes": 8000000000, "oom_kills_since_last_run": 0, "disk_free_bytes": 18000000000, "disk_floor_bytes": 16000000000},
   "cpu_steal_percent": 2,
   "queued_seconds": 0.0,
   "waited_seconds": 0.0,
@@ -514,6 +521,7 @@ Frames, then the `run` result with `kind` `serve` and the server's settings. The
   "member": { "name": "bp-app-1", "id": "bx_23456789" },
   "command": "npm run dev",
   "seconds": 600.2,
+  "resources": {"memory_peak_bytes": 6000000000, "memory_total_bytes": 8000000000, "oom_kills_since_last_run": 0, "disk_free_bytes": 18000000000, "disk_floor_bytes": 16000000000},
   "cpu_steal_percent": 2,
   "queued_seconds": 0.0,
   "waited_seconds": 0.0,
@@ -668,9 +676,18 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
 }
 ```
 
+### service
+
+`service up|down|status [NAME]` reports the selected helpers. Pool and status rows carry their last observed health.
+
+<!-- shape: service -->
+```json
+{"ok":true,"member":"bp-app-1","services":[{"name":"emulator","ready":true,"running":true,"keep_awake":false,"ports":[5554]}]}
+```
+
 ### url
 
-`url [REMOTEPORT]` lists local forwards of live serves in this workspace. The optional port filters the array. Times are Unix milliseconds. No match produces the standard `no_serve_forward` error and exit 1. Other boatparty failures exit 125.
+`url [REMOTEPORT]` lists live standalone and serve forwards in this workspace. The optional port filters the array. Times are Unix milliseconds. No match produces the standard `no_serve_forward` error and exit 1. Other boatparty failures exit 125.
 
 <!-- shape: url -->
 ```json
@@ -678,7 +695,7 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
   "ok": true,
   "project": "app",
   "workspace": "/Users/me/code/app",
-  "forwards": [{"url": "http://localhost:51824", "remote_port": 3000, "pid": 4242, "started_at": 1794730331934}]
+  "forwards": [{"kind": "serve", "url": "http://localhost:51824", "remote_port": 3000, "pid": 4242, "started_at": 1794730331934}]
 }
 ```
 
@@ -727,6 +744,7 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
     "name": "bp-app-1",
     "id": "bx_23456789",
     "role": "pool",
+      "services": [{"name": "emulator", "ready": true, "running": true, "keep_awake": false, "ports": [5554]}],
     "state": "stopping",
     "hydration": "complete",
     "health": "ok",
@@ -736,7 +754,7 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
     "affinity": "/Users/me/code/app",
     "this_workspace": true,
     "auto_stop_at": "2026-11-15T12:15:00Z",
-    "leases": [ { "pid": 4242, "kind": "serve", "label": "npm run dev", "started_at": 1794730331934, "service": {"ports": [3000], "forwards": [{"url": "http://localhost:51824", "remote_port": 3000}], "started": true} } ],
+    "leases": [ { "pid": 4242, "kind": "serve", "label": "npm run dev", "started_at": 1794730331934, "service": {"ports": [3000], "forwards": [{"kind": "serve", "url": "http://localhost:51824", "remote_port": 3000}], "started": true} } ],
     "bringing_up": { "pid": 4242, "started_at": 1794730331934, "step": "opening SSH connection", "since": 1794730331940, "limit_seconds": 210 },
     "ssh": { "host_alias": "bx_23456789", "config": "/Users/me/.local/state/boatparty/ssh/bx_23456789.conf", "known_hosts": "/Users/me/.local/state/boatparty/ssh/bx_23456789.known_hosts", "configured": true },
     "created_at": 1794730331934,
@@ -1014,6 +1032,7 @@ Every failure of boatparty itself exits 125 with one of these codes. Codes are s
 | `hide_failed` | `expose --hide` failed on the sandbox |
 | `prune_failed` | `pool prune` could not delete every candidate |
 | `gate_busy` | Another process holds the gate member |
+| `service_failed` | A requested helper could not start, stop or report its health |
 | `base_busy`, `base_build_failed`, `base_save_failed` | Another base build runs; the build or the save failed |
 | `interrupted` | SIGINT or SIGTERM arrived before the work started (the exit status is then 130 or 143) |
 | `not_found` | The provider has no such sandbox or snapshot |

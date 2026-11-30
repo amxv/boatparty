@@ -29,7 +29,9 @@ import time
 import uuid
 
 repo, lock_path, days, floor, count, *patterns = sys.argv[1:]
-days, floor, count = int(days), int(floor) * 1000**3, int(count)
+space = os.statvfs(repo)
+floor = min(25 * 1000**3, space.f_blocks * space.f_frsize // 5) if floor == "auto" else int(floor) * 1000**3
+days, count = int(days), int(count)
 cutoff = time.time() - days * 86400 if days else 0
 if not cutoff and not floor:
     sys.exit(0)
@@ -132,6 +134,17 @@ with contextlib.ExitStack() as stack, open(lock_path, "a") as lock:
         if removed.returncode == 0:
             print(f"boatparty: pruned cache entry {os.path.join(*path, name)!r}", file=sys.stderr)
     if available(checkout) < floor:
-        print(f"boatparty: free space is still below the {floor // 1000**3} GB cache floor", file=sys.stderr)
+        day = time.time_ns() // (86400 * 10**9)
+        notice = os.path.join(os.path.dirname(lock_path), "disk-notice-day")
+        notice_lock = stack.enter_context(open(notice + ".lock", "a"))
+        fcntl.flock(notice_lock, fcntl.LOCK_EX)
+        with open(notice, "a+") as record:
+            record.seek(0)
+            if record.read() == str(day):
+                sys.exit(0)
+            record.seek(0)
+            record.truncate()
+            record.write(str(day))
+        print(f"boatparty: free space is still below the {floor / 1000**3:g} GB cache floor", file=sys.stderr)
 PY_CACHE
 }

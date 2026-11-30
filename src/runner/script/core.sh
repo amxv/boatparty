@@ -28,7 +28,7 @@
 # Results travel on stderr as frames keyed by a per-invocation nonce:
 #   event:                "\n<nonce>!<event>\n" (run and pipe emit "started";
 #                         serve also "ready")
-#   trailer, always last: "\n<nonce> <exit-code> <resulting-tree> <patch-bytes> [<cpu-steal-percent>]\n"
+#   trailer, always last: "\n<nonce> <exit-code> <resulting-tree> <patch-bytes> [<cpu-steal-percent> <peak-bytes> <total-bytes> <oom-delta> <free-bytes> <floor-bytes>] ("-" means unavailable)\n"
 #   or, with exit 97:     "\n<nonce> needfull\n"
 # In attached modes everything else on stderr and all stdout pass through.
 # run syncs first, emits !armed, and reads "go" before starting supervise in
@@ -109,6 +109,10 @@ cleanup_files() {
 cleanup_tree() {
   local flag=--one-file-system
   [[ "$OSTYPE" != darwin* ]] || flag=-x
+  if command -v mountpoint >/dev/null 2>&1 && mountpoint -q -- "$1"; then
+    echo "boatparty: could not remove $2" >&2
+    return 0
+  fi
   rm -rf "$flag" -- "$1" 2>/dev/null || echo "boatparty: could not remove $2" >&2
 }
 

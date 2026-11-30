@@ -144,3 +144,5 @@ Run builds, tests and servers on boat with boatparty, never locally:
 - Pass secrets on stdin with `boatparty pipe`, never in a command line.
 - Do not run `boatparty stop`, `rm`, `pool prune` or `limits set` unless asked.
 ```
+
+For persistent device state, service health checks and repeat artifact downloads, see [Long-running helpers, devices and artifacts](/docs/long-running-helpers).

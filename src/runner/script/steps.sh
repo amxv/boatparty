@@ -2,6 +2,49 @@
 failed_step=""
 preparing_sent=0
 
+# Every subprocess in one step shares its deadline, including readiness checks.
+step_shell() {
+  local left=$((step_deadline - SECONDS))
+  ((left > 0)) || { touch "$state/out/$nonce.timeout"; return 124; }
+  python3 -c '
+import os, signal, subprocess, sys
+p = subprocess.Popen(["bash", "-c", sys.argv[2]], start_new_session=True)
+def terminate(signum, frame):
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    sys.exit(128 + signum)
+for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    signal.signal(sig, terminate)
+try:
+    rc = p.wait(timeout=int(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    p.wait()
+    open(sys.argv[3], "w").close()
+    rc = 124
+sys.exit(rc if rc >= 0 else 128 - rc)
+' "$left" "$1" "$state/out/$nonce.timeout"
+}
+
+step_begin() {
+  step_limit="$1"
+  step_deadline=$((SECONDS + step_limit))
+}
+
+step_in_time() {
+  if [[ -f "$state/out/$nonce.timeout" ]]; then
+    cleanup_files "$state/out/$nonce.timeout"
+    failed_step="$1.$2"
+    echo "boatparty: $failed_step timed out after ${step_limit}s" >&2
+    return 124
+  fi
+}
+
 # One step's shell line, in the current directory, output to stderr so the
 # command's stdout stays its own.
 run_step() {
@@ -12,7 +55,8 @@ run_step() {
   fi
   echo "boatparty: $section $name ($why)" >&2
   # Without the lock's descriptor: a daemon a step starts must not hold it.
-  bash -c "$line" </dev/null >&2 9>&- || rc=$?
+  step_shell "$line" </dev/null >&2 9>&- || rc=$?
+  step_in_time "$section" "$name" || return $?
   if [[ "$rc" != 0 ]]; then
     echo "boatparty: $section step $name failed (exit $rc); the command did not run" >&2
     failed_step="$section.$name"
@@ -23,7 +67,7 @@ run_step() {
 
 # A check succeeds quietly.
 check_passes() {
-  [[ -n "$1" ]] && bash -c "$1" </dev/null >/dev/null 2>&1 9>&-
+  [[ -n "$1" ]] && step_shell "$1" </dev/null >/dev/null 2>&1 9>&-
 }
 
 # [[setup]] after every start of the machine: when this boot has not run the
@@ -56,7 +100,9 @@ run_setup() {
   fi
   cd "$repo"
   for ((i = 0; i < n; i++)); do
+    step_begin "${bp_setup_limits[$i]:-600}"
     check_passes "${bp_setup_checks[$i]}" && continue
+    step_in_time setup "${bp_setup_names[$i]}" || return $?
     run_step setup "${bp_setup_names[$i]}" "$why" "${bp_setup_runs[$i]}" || return $?
     cd "$repo"
   done
@@ -80,7 +126,7 @@ ensure_key() {
     done <<<"${bp_ensure_keys[$i]}"
     if [[ -n "${bp_ensure_key_commands[$i]}" ]]; then
       printf 'command\n'
-      bash -c "${bp_ensure_key_commands[$i]}" </dev/null 2>&1 9>&- || printf 'exit %s\n' "$?"
+      step_shell "${bp_ensure_key_commands[$i]}" </dev/null 2>&1 9>&- || printf 'exit %s\n' "$?"
     fi
   } | git hash-object --stdin
 }
@@ -93,6 +139,7 @@ run_ensure() {
   ((n)) || return 0
   mkdir -p "$state/ensure/$project"
   for ((i = 0; i < n; i++)); do
+    step_begin "${bp_ensure_limits[$i]:-600}"
     name="${bp_ensure_names[$i]}"
     dir="$repo"
     [[ -n "${bp_ensure_dirs[$i]}" ]] && dir="$repo/${bp_ensure_dirs[$i]}"
@@ -106,6 +153,7 @@ run_ensure() {
       [[ "$matched" == 1 ]] || continue
     fi
     key="$(ensure_key "$i")"
+    step_in_time ensure "$name" || return $?
     keyfile="$state/ensure/$project/$name"
     why=""
     if [[ ! -f "$keyfile" ]]; then
@@ -119,6 +167,7 @@ run_ensure() {
     elif [[ -n "${bp_ensure_checks[$i]}" ]] && ! check_passes "${bp_ensure_checks[$i]}"; then
       why="its check failed"
     fi
+    step_in_time ensure "$name" || return $?
     if [[ -n "$why" ]]; then
       rc=0
       run_step ensure "$name" "$why" "${bp_ensure_runs[$i]}" || rc=$?
@@ -129,7 +178,9 @@ run_ensure() {
       # Keyed on what is there now, so a step that rewrites a key file
       # settles instead of running again next time.
       cd "$dir"
-      ensure_key "$i" >"$keyfile"
+      key="$(ensure_key "$i")"
+      step_in_time ensure "$name" || return $?
+      printf '%s\n' "$key" >"$keyfile"
     fi
   done
   cd "$repo"
@@ -143,6 +194,9 @@ prepare_command() {
   heal_caches || echo "boatparty: checking the build caches failed" >&2
   run_setup || rc=$?
   if [[ "$rc" == 0 ]]; then run_ensure || rc=$?; fi
+  if [[ "$rc" == 0 && -n "${bp_services:-}" && "$mode" != attached-run ]]; then
+    manage_services auto "" >/dev/null || { rc=$?; failed_step=service; }
+  fi
   unlock_checkout
   cd "$repo"
   return "$rc"

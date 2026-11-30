@@ -169,3 +169,5 @@ Two `[build]` settings help build tools across stops and restores:
 
 - `output_dirs` names directories holding build outputs (the `rust` preset sets `["target"]`). With `floor_mtimes = true`, the runner rounds their modification times down to whole seconds after each command, so a restore that truncates timestamps does not make the build tool think everything changed.
 - `cache_dirs`, `cache_max_age_days` and `min_free_gb` keep compiler caches inside those directories from filling the disk. See [the `[build]` reference](/docs/configuration#build).
+
+For persistent device state, service health checks and repeat artifact downloads, see [Long-running helpers, devices and artifacts](/docs/long-running-helpers).

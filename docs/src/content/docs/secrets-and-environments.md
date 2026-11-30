@@ -162,3 +162,5 @@ boatparty treats these as secrets and never puts them in an argument list, a log
 - `expose` and `desktop` URLs, which are printed once on stdout and never stored.
 
 Sandboxes created without an environment do not receive your boat account's stored credentials either: the base builder, for example, is always created that way, so a saved base never contains secrets.
+
+A member created with `noEnv` keeps that protection across resumes. Boat supports choosing a named environment on resume, but its no-env protection is one-way. For these members, `env apply` reports the need for recreation. Preserve any sandbox-only files first. Builders always require a verified no-environment creation history. [Boat resume API](https://docs.boat.dev/api/reference/sandboxes/resume-sandbox)

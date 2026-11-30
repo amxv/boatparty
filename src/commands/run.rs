@@ -232,7 +232,24 @@ impl Run<'_> {
             let latest = project
                 .environment()
                 .and_then(|expected| pool_state?.environment_versions.get(expected).copied());
-            if let Some(warning) = pin.warning(project.environment(), latest) {
+            if let Some(warning) = pin.warning(project.environment(), latest)
+                && store
+                    .update(|state| {
+                        let Some(member) = state
+                            .project_mut(&name)
+                            .find_mut_by_key(&conn.member.create_key)
+                        else {
+                            return Ok(true);
+                        };
+                        let today = json!(system::now_ms() / 86_400_000);
+                        Ok(member
+                            .extra
+                            .insert("env_notice_day".into(), today.clone())
+                            .as_ref()
+                            != Some(&today))
+                    })
+                    .unwrap_or(true)
+            {
                 stream.note(format_args!(
                     "{}: {warning}; see boatparty env apply",
                     conn.member.name
@@ -315,8 +332,26 @@ impl Run<'_> {
             &name,
             &id,
             |member| {
+                super::services::configure(
+                    member,
+                    &spec.clone().with_restart(member.recovery.snapshot_seconds),
+                    !project.config().service.is_empty(),
+                );
                 member.last_used_at = system::now_ms();
                 member.last_run = Some(last_run);
+                if let Ok(ran) = &ran
+                    && let RunEnd::Done { resources, .. } = ran.outcome.end
+                    && let (Some(free), Some(floor)) =
+                        (resources.disk_free_bytes, resources.disk_floor_bytes)
+                {
+                    member.extra.insert(
+                        "disk_warning".into(),
+                        json!((free < floor).then(|| format!(
+                            "free space is still below the {:.1} GB cache floor",
+                            floor as f64 / 1e9
+                        ))),
+                    );
+                }
                 if let Ok(ran) = &ran
                     && !ran.outcome.known.is_empty()
                 {
@@ -346,12 +381,15 @@ impl Run<'_> {
             self.record["reattached"] = json!(ran.reattached);
         }
         self.record["retried"] = json!(ran.retried);
-        let steal = match ran.outcome.end {
+        let (steal, resources) = match ran.outcome.end {
             RunEnd::Done {
-                cpu_steal_percent, ..
-            } => cpu_steal_percent,
-            RunEnd::Lost { .. } => None,
+                cpu_steal_percent,
+                resources,
+                ..
+            } => (cpu_steal_percent, resources),
+            RunEnd::Lost { .. } => (None, Default::default()),
         };
+        self.record["resources"] = json!(resources);
         self.record["cpu_steal_percent"] = json!(steal);
         if let Some(percent @ 15..) = steal {
             stream.note(format!("boat host was overloaded ({percent}% CPU steal). Timing-sensitive failures may be caused by host contention."));
@@ -706,6 +744,7 @@ impl Run<'_> {
                 "member": { "name": conn.member.name, "id": conn.id() },
                 "command": self.line,
                 "seconds": seconds,
+                "resources": self.record["resources"],
                 "cpu_steal_percent": self.record["cpu_steal_percent"],
                 "prep_seconds": ran.prep_seconds,
                 "queued_seconds": self.record["queued_seconds"],
@@ -765,6 +804,22 @@ impl Run<'_> {
         }
         if let Some(percent) = self.record["cpu_steal_percent"].as_u64() {
             notes.push(format!("{percent}% CPU steal"));
+        }
+        let resources = &self.record["resources"];
+        if let (Some(peak), Some(total)) = (
+            resources["memory_peak_bytes"].as_f64(),
+            resources["memory_total_bytes"].as_f64(),
+        ) {
+            notes.push(format!("mem peak {:.1}/{:.1} GB", peak / 1e9, total / 1e9));
+        }
+        if let Some(kills) = resources["oom_kills_since_last_run"]
+            .as_u64()
+            .filter(|n| *n > 0)
+        {
+            notes.push(format!("{kills} OOM kills since last run"));
+        }
+        if let Some(free) = resources["disk_free_bytes"].as_f64() {
+            notes.push(format!("disk {:.1} GB free", free / 1e9));
         }
         if conn.started_member {
             notes.push("started the sandbox".to_string());

@@ -68,6 +68,7 @@ fn safe_creation_secret_changes_and_scoped_member_upgrade() {
                     assert_eq!(body[k], false);
                 }
                 assert_eq!(body["passSecrets"], true);
+                assert_eq!(body["safeForThirdParties"], false);
                 json!({"environment":entry})
             }
             ("PUT" | "DELETE", "/environments/e-1/vars/TOKEN") => {

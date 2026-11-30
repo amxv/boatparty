@@ -68,7 +68,13 @@ pub enum Command {
     /// Run a long-lived process, such as a dev server, in the sandbox's
     /// checkout until cancelled, with optional port forwards.
     Serve(ServeArgs),
-    /// Print local forward URLs of running serves in this workspace, one per line.
+    /// Manage detached helpers in the member checkout.
+    Service {
+        #[arg(value_parser = ["up", "down", "status"])]
+        action: String,
+        name: Option<String>,
+    },
+    /// Print URLs of standalone and serve forwards in this workspace, one per line.
     /// Exits 1 when no forward matches and 125 on a boatparty failure.
     Url {
         /// Show only forwards to this sandbox port.
@@ -535,8 +541,14 @@ pub struct ShellArgs {
                   A relative PATH is resolved in the sandbox's checkout (/home/user/<project>, or [sandbox] remote_path). \
                   Nothing is synced first. When DEST is an existing directory the copy keeps its \
                   name inside it; otherwise DEST is the copy's new name. An existing file is \
-                  replaced; an existing directory is never overwritten. Symbolic links are followed.")]
+                  replaced; an existing directory requires --merge. Plain fetch follows symbolic links.")]
 pub struct FetchArgs {
+    /// Merge a fetched directory into an existing copy, replacing matching files.
+    #[arg(long)]
+    pub merge: bool,
+    /// Remove unchanged source files after verifying and installing the copy.
+    #[arg(long = "move")]
+    pub move_files: bool,
     /// The file or directory on the sandbox: relative to the checkout, or absolute.
     pub path: String,
 
@@ -655,7 +667,11 @@ pub enum BaseAction {
                       use. The builder gets no account secrets (noEnv) and no credential is \
                       written to its disk."
     )]
-    Build,
+    Build {
+        /// Seed a new builder from a stopped member created without an environment.
+        #[arg(long, value_name = "MEMBER")]
+        from: Option<String>,
+    },
     /// Show the base: its commit, age, commits behind its ref, changed
     /// stale inputs, size, and the account's saved-snapshot allowance.
     Status,

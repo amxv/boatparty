@@ -312,7 +312,7 @@ fn watch(
                             }
                         }
                         Piece::Event(name) => {
-                            if matches!(name.as_str(), "armed" | "started") {
+                            if matches!(name.as_str(), "armed" | "synced" | "started") {
                                 syncing = None;
                             }
                             if detached && name == "armed" && !result.cancelled {
@@ -324,7 +324,9 @@ fn watch(
                             {
                                 let _ = go.send(());
                             }
-                            sink.event(&name);
+                            if name != "synced" {
+                                sink.event(&name);
+                            }
                         }
                     }
                 }

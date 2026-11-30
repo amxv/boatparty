@@ -33,7 +33,7 @@ mode_detach() {
       rename "$dir/starting", "$dir/supervisor" or die;
       my $pid = fork(); defined $pid or die;
       if (!$pid) { POSIX::close(4); setsid() >= 0 or die; exec @ARGV or die }
-      close STDIN;
+      open(STDIN, "<", "/dev/null") or die;
       my $cancel = 0;
       my $last = 0;
       while (1) {

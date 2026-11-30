@@ -101,7 +101,7 @@ Exit status: the server's own; 125; 130 or 143. Guide: [Dev servers, ports and U
 boatparty url [REMOTEPORT]
 ```
 
-Prints the local URLs of running `serve` forwards in this workspace, one per line; with REMOTEPORT, only forwards to that sandbox port. Reads local records only. Exit status: 0 when something matched, **1 when nothing matched**, 125 on a boatparty failure. Guide: [Sharing a workspace](/docs/sharing-a-workspace#finding-another-processs-server).
+Prints the local URLs of running standalone and `serve` forwards in this workspace, one per line; with REMOTEPORT, only forwards to that sandbox port. Reads local records only. Exit status: 0 when something matched, **1 when nothing matched**, 125 on a boatparty failure. Guide: [Sharing a workspace](/docs/sharing-a-workspace#finding-another-processs-server).
 
 ### shell
 
@@ -138,13 +138,17 @@ boatparty sync
 
 Makes the sandbox's checkout identical to this working tree (tracked and untracked files minus ignored ones, the same HEAD and branch) without running anything. Only changed files are rewritten. Waits for an active run in the workspace and can update a running `serve`. Guide: [Sync and copy-back](/docs/sync-and-copy-back).
 
+### service
+
+`boatparty service up|down|status [NAME]` manages detached helpers in the member checkout. Omit NAME to act on all configured helpers. See [Long-running helpers, devices and artifacts](/docs/long-running-helpers).
+
 ### fetch
 
 ```text
-boatparty fetch PATH [DEST]
+boatparty fetch [--merge] [--move] PATH [DEST]
 ```
 
-Copies a file or directory from the sandbox to this computer, without syncing. A relative PATH is resolved in the sandbox's checkout; an absolute one anywhere on the sandbox. DEST defaults to the current directory. If DEST is an existing directory, the copy keeps its name inside it; otherwise DEST is the new name. An existing file is replaced; an existing directory is never overwritten. Symbolic links are followed. Large copies travel by signed download.
+Copies a file or directory from the sandbox to this computer, without syncing. A relative PATH is resolved in the sandbox's checkout; an absolute one anywhere on the sandbox. DEST defaults to the current directory. If DEST is an existing directory, the copy keeps its name inside it; otherwise DEST is the new name. An existing file is replaced. Existing directory copies require `--merge`. Add `--move` to remove verified regular files from the source. Plain fetch follows symbolic links. Large copies travel by signed download.
 
 ### gate
 
@@ -422,7 +426,7 @@ Writes the coding-agent skill (a `SKILL.md` matching this version) to `<state di
 | --- | --- |
 | The command's own | `run`, `serve`, `pipe`, `gate` and `shell -- COMMAND` exit with the remote command's status |
 | 0 | Any other command succeeded |
-| 1 | `url` found no matching running serve forward |
+| 1 | `url` found no matching running forward |
 | 2 | Usage error: an unknown option or a bad argument (printed by the argument parser) |
 | 125 | boatparty itself failed: configuration, credentials, provider, connection, limits. Never the command |
 | 130, 143 | Cancelled by SIGINT or SIGTERM; the remote command is stopped too |

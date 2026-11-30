@@ -793,3 +793,31 @@ fn built_in_presets_skip_dependency_work_in_an_empty_project() {
         );
     }
 }
+
+#[test]
+fn setup_deadline_names_the_step_and_preserves_its_failure_status() {
+    let mut member = Member::new(
+        "deadline",
+        "[[setup]]\nname='slow'\ntimeout_seconds=1\nrun='sleep 15'\n",
+    );
+    let run = member.run("echo should-not-run");
+    assert_eq!(run.exit(), 124);
+    assert!(
+        run.stderr.contains("setup.slow timed out after 1s"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stdout.is_empty());
+}
+
+#[test]
+fn persistent_scratch_is_available_before_ordered_steps_and_commands() {
+    let mut member = Member::new(
+        "ordered",
+        "[run]\nstate_dir=true\n[[ensure]]\nname='consume'\nrun='test -f \"$BOATPARTY_STATE_DIR/ready\"'\n[[ensure]]\nname='seed'\nbefore='consume'\nrun='touch \"$BOATPARTY_STATE_DIR/ready\"'\n",
+    );
+    for _ in 0..2 {
+        let run = member.run("test -f \"$BOATPARTY_STATE_DIR/ready\"");
+        assert_eq!(run.exit(), 0, "{}", run.stderr);
+    }
+}

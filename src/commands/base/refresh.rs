@@ -98,7 +98,7 @@ fn check(ctx: &Context, project: &str, record: &BaseRecord) -> Result<bool, AppE
     )
     .map_err(|e| AppError::io("writing base refresh log", e))?;
     let interrupts = crate::signals::Interrupts::install()?;
-    let built = super::build::build(ctx, &wctx, &interrupts);
+    let built = super::build::build(ctx, &wctx, &interrupts, None);
     // Log lifecycle only. Commands and their output may contain secrets.
     let outcome = match &built {
         Ok(built) => format!("saved {}", built.record.commit),

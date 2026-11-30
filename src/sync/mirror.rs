@@ -105,6 +105,7 @@ pub enum RunEnd {
         exit_code: i32,
         tree: String,
         patch_bytes: u64,
+        resources: crate::runner::trailer::Resources,
         cpu_steal_percent: Option<u8>,
     },
     /// The runner ended without a result; `status` is the exit of the
@@ -284,8 +285,10 @@ fn run_input(
             exit_code,
             tree,
             patch_bytes,
+            resources,
             cpu_steal_percent,
         }) => RunEnd::Done {
+            resources: *resources,
             cpu_steal_percent: *cpu_steal_percent,
             exit_code: *exit_code,
             tree: tree.clone(),

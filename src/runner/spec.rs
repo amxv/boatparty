@@ -52,6 +52,7 @@ impl RunnerSpec {
              # Data only; the runner sources it. Do not edit.\n",
         );
         scalar(&mut out, "bp_ram_tmp", config.run.ram_tmp);
+        scalar(&mut out, "bp_state_dir", config.run.state_dir);
         scalar(&mut out, "bp_floor", config.build.floor_mtimes);
         array(&mut out, "bp_output_dirs", &config.build.output_dirs);
         array(&mut out, "bp_cache_dirs", &config.build.cache_dirs);
@@ -62,7 +63,11 @@ impl RunnerSpec {
         );
         out.push_str(&format!(
             "bp_cache_days={}\nbp_min_free_gb={}\n",
-            config.build.cache_max_age_days, config.build.min_free_gb
+            config.build.cache_max_age_days,
+            config
+                .build
+                .min_free_gb
+                .map_or_else(|| "auto".into(), |gb| gb.to_string())
         ));
         let env: Vec<String> = config
             .run
@@ -73,7 +78,18 @@ impl RunnerSpec {
         extra.extend(env);
         array(&mut out, "bp_env", extra);
 
+        if !config.service.is_empty() {
+            let services = serde_json::to_string(&config.service).expect("serializable services");
+            out.push_str(&format!("bp_services={}\n", quote(&services)));
+        }
         let setup = &config.setup;
+        array(
+            &mut out,
+            "bp_setup_limits",
+            setup
+                .iter()
+                .map(|s| s.timeout_seconds.map_or(600, |n| n.get()).to_string()),
+        );
         array(&mut out, "bp_setup_names", setup.iter().map(|s| &s.name));
         array(
             &mut out,
@@ -83,6 +99,13 @@ impl RunnerSpec {
         array(&mut out, "bp_setup_runs", setup.iter().map(|s| &s.run));
 
         let ensure = &config.ensure;
+        array(
+            &mut out,
+            "bp_ensure_limits",
+            ensure
+                .iter()
+                .map(|s| s.timeout_seconds.map_or(600, |n| n.get()).to_string()),
+        );
         array(
             &mut out,
             "bp_ensure_requires",

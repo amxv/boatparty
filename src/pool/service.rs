@@ -49,7 +49,7 @@ pub fn services<'a>(
 ) -> impl Iterator<Item = (&'a Lease, &'a Service)> {
     member.leases.iter().filter_map(move |lease| {
         let service = lease.service.as_ref()?;
-        (lease.kind == LeaseKind::Serve && held(paths, lease)).then_some((lease, service))
+        held(paths, lease).then_some((lease, service))
     })
 }
 
@@ -106,12 +106,16 @@ pub fn claim(
 }
 
 pub fn started(paths: &Paths, project: &str, key: &str) -> Result<(), AppError> {
+    set_started(paths, project, key, true)
+}
+
+pub fn set_started(paths: &Paths, project: &str, key: &str, started: bool) -> Result<(), AppError> {
     Store::new(paths).update(|state| {
         let member = state
             .project_mut(project)
             .find_mut_by_key(key)
             .ok_or_else(missing)?;
-        mine(member)?.service.as_mut().ok_or_else(missing)?.started = true;
+        mine(member)?.service.as_mut().ok_or_else(missing)?.started = started;
         Ok(())
     })
 }
@@ -120,7 +124,9 @@ fn mine(member: &mut Member) -> Result<&mut Lease, AppError> {
     member
         .leases
         .iter_mut()
-        .find(|l| l.pid == std::process::id() && l.kind == LeaseKind::Serve)
+        .find(|l| {
+            l.pid == std::process::id() && matches!(l.kind, LeaseKind::Serve | LeaseKind::Session)
+        })
         .ok_or_else(missing)
 }
 

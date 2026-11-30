@@ -92,13 +92,14 @@ pub(crate) fn build(
     ctx: &Context,
     wctx: &WorkspaceContext,
     interrupts: &Interrupts,
+    from: Option<&str>,
 ) -> Result<Built, AppError> {
     let project = &wctx.project;
     let name = project.name().to_string();
     let info = WorktreeInfo::read(&wctx.workspace.root)?;
     let base_ref = reference::resolve(&info, project.config().base.git_ref.as_deref())?;
     let history = project.history();
-    let pool = wctx.pool(ctx);
+    let mut pool = wctx.pool(ctx);
     let times = LeaseTimes::from_settings(&wctx.settings);
     let mut phases = Phases::start();
 
@@ -107,6 +108,62 @@ pub(crate) fn build(
         base::staleness::short_ref(&base_ref.name),
         short(&base_ref.commit)
     ));
+    let mut seed = None;
+    if let Some(source) = from {
+        let member = pool.resolve(Some(source))?;
+        let id = member
+            .id
+            .as_deref()
+            .ok_or_else(|| AppError::new("base_build_failed", "source has no sandbox"))?;
+        let mut sandbox = pool.provider.get(id)?;
+        if sandbox.state == SandboxState::Stopping {
+            sandbox = wait_stopped(pool.provider, &member, id, interrupts)?;
+        }
+        if member
+            .extra
+            .get("had_environment")
+            .is_some_and(|v| v == true)
+        {
+            return Err(AppError::new(
+                "base_build_failed",
+                "source previously had an environment",
+            ));
+        }
+        verify_isolated(&member, &sandbox)?;
+        if sandbox.state != SandboxState::Stopped || member.busy() {
+            return Err(AppError::new(
+                "base_build_failed",
+                "base seed requires a stopped, idle source",
+            ));
+        }
+        if pool
+            .provider
+            .list_by_label(crate::pool::LABEL_PROJECT, &name)?
+            .iter()
+            .any(|s| {
+                s.name.as_deref() == Some(&base::builder_name(&name))
+                    && s.state != SandboxState::Gone
+            })
+            || pool.store.load()?.project(&name).is_some_and(|p| {
+                p.members
+                    .iter()
+                    .any(|m| m.role == crate::state::Role::Builder)
+            })
+        {
+            return Err(AppError::new(
+                "base_build_failed",
+                "--from requires a fresh builder; an existing builder already has a disk",
+            ));
+        }
+        let snapshot = format!("bp-seed-{}", system::random_hex(8)?);
+        seed = Some(SeedSnapshot {
+            provider: pool.provider,
+            name: snapshot.clone(),
+            ctx,
+        });
+        save(ctx, pool.provider, id, &snapshot, interrupts)?;
+        pool.builder_seed = Some(snapshot);
+    }
     let up = crate::pool::bring_up_builder(
         &pool,
         crate::pool::BringUp {
@@ -115,6 +172,7 @@ pub(crate) fn build(
             extend_running: true,
         },
     )?;
+    drop(seed);
     phases.lap("bring_up");
     let id = up.sandbox.id.clone();
     let mut heartbeat = Some(Heartbeat::for_member(&ctx.paths, &id, times));
@@ -177,7 +235,7 @@ fn sequence(
     let name = project.name();
     let provider = wctx.provider.as_ref();
     let id = up.sandbox.id.clone();
-    verify_builder(&provider.get(&id)?)?;
+    verify_isolated(&up.member, &provider.get(&id)?)?;
     let spec = RunnerSpec::new(project.config());
 
     // 2 and 3: the base ref as if it were checked out, then the steps and
@@ -318,7 +376,7 @@ fn sequence(
         "saving {} ({id}) as {snapshot_name}",
         builder.name
     ));
-    verify_builder(&provider.get(&id)?)?;
+    verify_isolated(&up.member, &provider.get(&id)?)?;
     let size_bytes = save(ctx, provider, &id, &snapshot_name, interrupts)?;
     phases.lap("save");
 
@@ -334,7 +392,9 @@ fn sequence(
         git_ref: Some(base_ref.name.clone()),
         branch: base_ref.branch.clone(),
         size_bytes,
-        extra: [("isolated_builder".into(), serde_json::Value::Bool(true))].into(),
+        extra: [("isolated_builder".into(), serde_json::Value::Bool(true))]
+            .into_iter()
+            .collect(),
     };
     let value = record.to_value();
     pool.store.update(|state| {
@@ -419,15 +479,41 @@ fn settle(host: &SshRunner, project: &str, spec: &str) -> Result<(), AppError> {
     }
 }
 
-fn verify_builder(sandbox: &Sandbox) -> Result<(), AppError> {
+struct SeedSnapshot<'a> {
+    provider: &'a dyn Provider,
+    name: String,
+    ctx: &'a Context,
+}
+
+impl Drop for SeedSnapshot<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.provider.delete_saved_snapshot(&self.name) {
+            self.ctx.out.note(format_args!(
+                "could not remove temporary seed snapshot {}: {error}",
+                self.name
+            ));
+        }
+    }
+}
+
+fn verify_isolated(member: &Member, sandbox: &Sandbox) -> Result<(), AppError> {
     if sandbox
         .labels
         .get(crate::pool::LABEL_NO_ENV)
         .map(String::as_str)
         != Some("true")
+        || member
+            .extra
+            .get("no_env_created_id")
+            .and_then(|v| v.as_str())
+            != Some(&sandbox.id)
+        || member
+            .extra
+            .get("had_environment")
+            .is_some_and(|v| v == true)
         || sandbox.environment.warning(None, None).is_some()
     {
-        return Err(AppError::new("base_build_failed", "builder has a named environment or unverified environment history; refusing to publish its disk")
+        return Err(AppError::new("base_build_failed", "sandbox has a named environment or unverified environment history; refusing to publish its disk")
             .with_hint("preserve needed files, remove the old builder and rebuild on a fresh builder"));
     }
     Ok(())
@@ -573,6 +659,7 @@ fn save(
         match snapshot {
             Some(snapshot)
                 if snapshot.status == SnapshotStatus::Ready
+                    && snapshot.source_id.as_deref() == Some(id)
                     && (previous.is_none()
                         || snapshot.artifact.is_none()
                         || snapshot.artifact != previous) =>

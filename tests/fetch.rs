@@ -140,6 +140,21 @@ fn fetch_copies_files_and_directories_by_relative_or_absolute_path() {
     assert_eq!(output.status.code(), Some(125));
     assert_eq!(json_doc(&output.stdout)["error"]["code"], "fetch_failed");
 
+    write(&docs.join("doc/local-only"), "keep");
+    write(&checkout.join("target/doc/index.html"), "second");
+    setup
+        .cmd(&boat)
+        .env("FAKE_SSH_CHECK", "0")
+        .args(["fetch", "--merge", "--move", "target/doc"])
+        .arg(&docs)
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(docs.join("doc/index.html")).unwrap(),
+        "second"
+    );
+    assert!(docs.join("doc/local-only").exists());
+    assert!(!checkout.join("target/doc/index.html").exists());
     // An absolute path, into the current directory by default.
     let output = setup
         .cmd(&boat)

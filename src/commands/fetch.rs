@@ -44,7 +44,14 @@ pub fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
                 threshold: crate::runner::upload_threshold(),
             })
         });
-        let fetched = transfer(held.target, signed.as_ref(), &remote, &dest)?;
+        let fetched = transfer(
+            held.target,
+            signed.as_ref(),
+            &remote,
+            &dest,
+            args.merge,
+            args.move_files,
+        )?;
         Ok((remote, fetched, held.member.clone()))
     })?;
     if let Some(status) = ended.interrupted {
@@ -143,6 +150,8 @@ fn transfer(
     signed: Option<&Signed>,
     remote: &str,
     dest: &Path,
+    merge: bool,
+    move_files: bool,
 ) -> Result<Fetched, AppError> {
     let into_dir = dest.is_dir();
     let parent = if into_dir {
@@ -164,7 +173,31 @@ fn transfer(
         "{REMOTE_STATE_DIR}/out/fetch-{}.tgz",
         system::random_hex(8)?
     );
-    let packed = ssh_output(target, &pack_script(remote, &archive))?;
+    // A download or local merge failure retains every source but leaves no
+    // private manifest or compressed payload behind.
+    let _remote_cleanup = move_files.then(|| RemoteCleanup {
+        target,
+        archive: &archive,
+    });
+    let move_script = |action: &str| {
+        format!(
+            "python3 -c {} {} {} {}",
+            shell_quote(include_str!("fetch/move.py")),
+            action,
+            shell_quote(remote),
+            shell_quote(&archive)
+        )
+    };
+    let pack = if move_files {
+        format!(
+            "{} && git hash-object --no-filters -- {}",
+            move_script("pack"),
+            shell_quote(&archive)
+        )
+    } else {
+        pack_script(remote, &archive)
+    };
+    let packed = ssh_output(target, &pack)?;
     let stderr = String::from_utf8_lossy(&packed.stderr);
     if stderr.contains(MISSING_MARKER) {
         return Err(AppError::new(
@@ -178,10 +211,9 @@ fn transfer(
             &format!("packing {remote} on the sandbox"),
         ));
     }
-    let archive_bytes: u64 = String::from_utf8_lossy(&packed.stdout)
-        .trim()
-        .parse()
-        .unwrap_or(0);
+    let sizes = String::from_utf8_lossy(&packed.stdout);
+    let mut fields = sizes.split_whitespace();
+    let archive_bytes: u64 = fields.next().unwrap_or("").parse().unwrap_or(0);
     let local_archive = staging.path.join("archive.tgz");
     let mut route = "ssh";
     let mut fallback = None;
@@ -219,6 +251,21 @@ fn transfer(
         ssh_output(target, &format!("rm -f {quoted}")).map(|_| ())
     };
     read?;
+    if move_files {
+        let hash = Command::new("git")
+            .args(["hash-object", "--no-filters", "--"])
+            .arg(&local_archive)
+            .output()
+            .map_err(|e| AppError::io("verifying fetched archive", e))?;
+        if !hash.status.success()
+            || fields.next() != Some(String::from_utf8_lossy(&hash.stdout).trim())
+        {
+            return Err(AppError::new(
+                "fetch_failed",
+                "archive verification failed; retaining sources",
+            ));
+        }
+    }
     let unpacked = staging.path.join("entry");
     fs::create_dir(&unpacked)
         .map_err(|error| AppError::io(format!("cannot create {}", unpacked.display()), error))?;
@@ -256,6 +303,7 @@ fn transfer(
         .unwrap_or(false);
     if let Ok(existing) = fs::symlink_metadata(&local)
         && (existing.is_dir() || is_dir)
+        && !(merge && existing.is_dir() && is_dir)
     {
         return Err(AppError::new(
             "fetch_failed",
@@ -264,12 +312,21 @@ fn transfer(
         .with_hint("remove it or choose another destination"));
     }
     let (files, bytes) = measure(&entry);
-    fs::rename(&entry, &local).map_err(|error| {
+    install(&entry, &local, merge).map_err(|error| {
         AppError::io(
             format!("cannot move the fetched copy to {}", local.display()),
             error,
         )
     })?;
+    if move_files {
+        let output = ssh_output(target, &move_script("clean"))?;
+        if !output.status.success() {
+            return Err(ssh_failure(
+                &output,
+                "copy installed; cleaning verified sources",
+            ));
+        }
+    }
     let local = fs::canonicalize(&local).unwrap_or(local);
     Ok(Fetched {
         local,
@@ -280,6 +337,32 @@ fn transfer(
         route,
         fallback,
     })
+}
+
+fn install(entry: &Path, local: &Path, merge: bool) -> std::io::Result<()> {
+    if merge && entry.is_dir() && fs::symlink_metadata(local).is_ok_and(|m| m.is_dir()) {
+        for child in fs::read_dir(entry)? {
+            let child = child?;
+            install(&child.path(), &local.join(child.file_name()), true)?;
+        }
+        return Ok(());
+    }
+    fs::rename(entry, local)
+}
+
+struct RemoteCleanup<'a> {
+    target: &'a SshTarget,
+    archive: &'a str,
+}
+
+impl Drop for RemoteCleanup<'_> {
+    fn drop(&mut self) {
+        let archive = shell_quote(self.archive);
+        let _ = ssh_output(
+            self.target,
+            &format!("rm -f -- {archive} {archive}.manifest"),
+        );
+    }
 }
 
 /// Run one remote command and collect its output.

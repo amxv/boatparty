@@ -12,6 +12,13 @@ Every boatparty release, newest first, with what changed for users and anything 
 
 ## Unreleased
 
+- Run summaries include sampled peak sandbox memory, total memory, OOM kills since the previous observation and checkout disk space. The default cache floor is 20% of disk capacity, capped at 25 GB. Environment and cache pressure warnings repeat at most once per member per UTC day.
+- Discover live standalone forwards with `url` and `status`.
+- Manage detached helpers with `service up|down|status`, use persistent scratch with `[run] state_dir = true`, and collect files repeatedly with `fetch --merge --move`.
+- Order setup and ensure steps with `before` or `after`. Set `timeout_seconds` to override their 600-second limit.
+- Creating a secrets-only environment enables secret delivery explicitly. A no-env member still needs recreation to receive secrets, even if Boat reports a new pin after a resume.
+- Base builds explicitly withhold the project environment and refuse unverified builder disks. Seed a fresh builder from a verified clean member with `base build --from MEMBER`.
+
 - Command scratch cleanup stays on one filesystem. A busy mount produces one warning and the command keeps its exit status.
 
 ## 0.5.4 - 2026-11-30

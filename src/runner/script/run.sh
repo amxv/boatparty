@@ -8,6 +8,27 @@ cpu_ticks() {
   cpu_steal="$steal"
 }
 
+# Sample sandbox-wide memory use, including processes that outlive one command.
+# A child of the supervisor exits on orphaning. Only new highs touch the file.
+sample_memory() {
+  exec perl -e '
+    my ($path, $owner) = @ARGV;
+    my $peak = -1;
+    while (getppid() == $owner && open(my $mem, "<", "/proc/meminfo")) {
+      my %kb;
+      while (<$mem>) { $kb{$1} = $2 if /^(MemTotal|MemAvailable):\s+(\d+)/ }
+      last unless defined $kb{MemAvailable};
+      my $used = $kb{MemTotal} - $kb{MemAvailable};
+      if ($used > $peak) {
+        $peak = $used;
+        open(my $f, ">", "$path.tmp") or last;
+        print $f ($peak * 1024), " ", ($kb{MemTotal} * 1024);
+        close $f; rename "$path.tmp", $path;
+      }
+      sleep 1;
+    }' "$1" "$2"
+}
+
 # Signal the command's whole process group: TERM, then KILL for whatever is
 # still there a few seconds later.
 kill_group() {
@@ -74,7 +95,7 @@ finish() {
   save_dir_mtimes || echo "boatparty: recording directory mtimes failed" >&2
   unlock_checkout
   cleanup_files "$state/out/$nonce.cancelled"
-  trailer "$nonce" "$rc" "$after" "$bytes" "${cpu_percent:-}"
+  trailer "$nonce" "$rc" "$after" "$bytes" "${cpu_percent:--} ${resources:-}"
 }
 
 # attached-run / supervise <nonce> <pack: 0|1|@name> <wip> <head> <branch or ""> <refs: send|keep> <history: head|full> <spec> <command>
@@ -116,6 +137,7 @@ mode_run() {
   prune_serve_markers
   cache_in_use
   if [[ "$mode" != supervise ]]; then receive "$1" "$2" "$3" "$4" "$5" "$6" "$7"; fi
+  if [[ "$mode" != supervise ]]; then printf '\n%s!synced\n' "$nonce" >&2; fi
   cd "$repo"
   apply_identity
   apply_env
@@ -186,7 +208,20 @@ mode_run() {
   fi
   exec 8<&-
   # Quietly: bash would report a job killed by a signal on stderr.
+  local sample="$state/out/$nonce.memory" sampler peak=- total=- delta=- disk=- floor=-
+  local owner_pid
+  owner_pid="$(exec perl -e 'print getppid()')"
+  sample_memory "$sample" "$owner_pid" </dev/null >/dev/null 2>&1 5>&- &
+  sampler=$!
   { wait "$pid"; } 2>/dev/null || rc=$?
+  kill "$sampler" 2>/dev/null || true
+  wait "$sampler" 2>/dev/null || true
+  if [[ -s "$sample" ]]; then
+    read -r peak total <"$sample" || true
+  elif [[ -r /proc/meminfo ]]; then
+    read -r peak total < <(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {if (a && t) printf "%.0f %.0f\n",(t-a)*1024,t*1024}' /proc/meminfo) || true
+  fi
+  cleanup_files "$sample" "$sample.tmp"
   if cpu_ticks && ((start_total > 0 && cpu_total > start_total && cpu_steal >= start_steal)); then
     cpu_percent=$((100 * (cpu_steal - start_steal) / (cpu_total - start_total)))
   fi
@@ -207,6 +242,19 @@ mode_run() {
   fi
   exec 5>&-
   trim_caches || echo "boatparty: cache pruning failed" >&2
+  local oom boot prev_boot prev_count
+  oom="$(awk '$1=="oom_kill" {print $2}' /proc/vmstat 2>/dev/null)" || true
+  boot="$(boot_id)" || true
+  if [[ "$oom" =~ ^[0-9]+$ && -n "$boot" ]]; then
+    if [[ -f "$state/oom-count" ]] && read -r prev_boot prev_count <"$state/oom-count" &&
+        [[ "$prev_boot" == "$boot" && "$prev_count" =~ ^[0-9]+$ ]] && ((oom >= prev_count)); then
+      delta=$((oom - prev_count))
+    fi
+    (echo "$boot $oom" >"$state/out/$nonce.oom" && mv "$state/out/$nonce.oom" "$state/oom-count") || true
+  fi
+  read -r disk floor < <(df -Pk . | awk -v floor="$bp_min_free_gb" 'END {cap=$2*1024/5; printf "%.0f %.0f\n",$4*1024,(floor=="auto" ? (cap<25e9 ? cap : 25e9) : floor*1e9)}') || true
+  if ((! ${#bp_cache_dirs[@]} || ! ${#bp_output_dirs[@]})); then floor=-; fi
+  resources="${peak:--} ${total:--} $delta ${disk:--} ${floor:--}"
   finish "$nonce" "$rc" "$wip" 1
   maybe_maintain || true
   exit "$rc"
@@ -286,6 +334,7 @@ case "$mode" in
     serve_mode=1
     mode_run "$@"
     ;;
+  service) load_spec "$1"; mkdir -p "$repo"; cd "$repo"; apply_env; manage_services "$2" "${3:-}" ;;
   pipe) mode_pipe "$@" ;;
   seed) mode_seed "$@" ;;
   credential) mode_credential "$@" ;;

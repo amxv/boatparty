@@ -100,12 +100,33 @@ fn hold(
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map_or(RECONNECT_FOR, Duration::from_secs);
+    use crate::state::{ForwardKind, Service, ServiceForward};
+    let _guard = crate::pool::service::claim(
+        &ctx.paths,
+        held.project,
+        &held.member.create_key,
+        Service {
+            ports: Vec::new(),
+            forwards: vec![ServiceForward {
+                remote_port: forward.target,
+                url: forward.url(),
+                kind: ForwardKind::Forward,
+            }],
+            started: false,
+        },
+    )?;
     let mut announced = false;
     let mut lost_at: Option<Instant> = None;
     let mut failures = 0u32;
     let mut pause = FIRST_PAUSE;
     loop {
-        let mut on_ready = || {
+        let mut on_ready = || -> Result<(), AppError> {
+            crate::pool::service::set_started(
+                &ctx.paths,
+                held.project,
+                &held.member.create_key,
+                true,
+            )?;
             if announced {
                 ctx.out
                     .note(format_args!("reconnected; forwarding {forward} again"));
@@ -113,8 +134,15 @@ fn hold(
                 announced = true;
                 announce(ctx, held, forward, began);
             }
+            Ok(())
         };
         let attempt = connect_once(held, forward, interrupts, &mut on_ready)?;
+        crate::pool::service::set_started(
+            &ctx.paths,
+            held.project,
+            &held.member.create_key,
+            false,
+        )?;
         match attempt {
             Attempt::Cancelled { status, ready } => {
                 if !ready && !announced {
@@ -191,7 +219,7 @@ fn connect_once(
     held: &Held<'_>,
     forward: &Forward,
     interrupts: &Interrupts,
-    on_ready: &mut dyn FnMut(),
+    on_ready: &mut dyn FnMut() -> Result<(), AppError>,
 ) -> Result<Attempt, AppError> {
     let mut command = held.target.ssh_dedicated();
     command
@@ -225,7 +253,7 @@ fn connect_once(
         match rx.recv_timeout(TICK) {
             Ok(()) if !ready => {
                 ready = true;
-                on_ready();
+                on_ready()?;
             }
             Ok(()) | Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
         }
@@ -233,7 +261,7 @@ fn connect_once(
             // A "ready" may have arrived just before the end.
             if !ready && rx.try_recv().is_ok() {
                 ready = true;
-                on_ready();
+                on_ready()?;
             }
             return Ok(Attempt::Ended {
                 ready,

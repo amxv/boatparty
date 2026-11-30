@@ -117,10 +117,50 @@ impl Merger {
                 }
                 kept.push(Value::Table(step));
             }
-            *list = kept;
+            *list = ordered_steps(section, kept)?;
         }
         Ok((self.merged, self.origins, switched_off))
     }
+}
+
+/// Stable topological sort of the enabled steps after layering.
+fn ordered_steps(section: &str, steps: Vec<Value>) -> Result<Vec<Value>, String> {
+    let mut dependencies = vec![Vec::new(); steps.len()];
+    for (index, step) in steps.iter().enumerate() {
+        for relation in ["before", "after"] {
+            let Some(target) = step.get(relation) else {
+                continue;
+            };
+            let other = steps
+                .iter()
+                .position(|s| s.get("name") == Some(target))
+                .ok_or_else(|| {
+                    format!(
+                        "{section} step {} references missing {relation} target {target}",
+                        step["name"]
+                    )
+                })?;
+            let (first, second) = if relation == "before" {
+                (index, other)
+            } else {
+                (other, index)
+            };
+            dependencies[second].push(first);
+        }
+    }
+    let mut pending: Vec<_> = steps.into_iter().map(Some).collect();
+    let mut sorted = Vec::with_capacity(pending.len());
+    while sorted.len() < pending.len() {
+        let next = pending
+            .iter()
+            .enumerate()
+            .position(|(i, step)| {
+                step.is_some() && dependencies[i].iter().all(|&j| pending[j].is_none())
+            })
+            .ok_or_else(|| format!("cycle in {section} step ordering"))?;
+        sorted.push(pending[next].take().expect("selected a pending step"));
+    }
+    Ok(sorted)
 }
 
 fn merge_value(

@@ -306,6 +306,13 @@ fn forward(seen: &mut Seen, setup: &E2e, boat: &FakeBoat) {
     let document = rx
         .recv_timeout(Duration::from_secs(30))
         .expect("forward printed its document");
+    let discovery = setup
+        .cmd(boat)
+        .args(["--json", "url", "18000"])
+        .output()
+        .unwrap();
+    let discovered: Value = serde_json::from_slice(&discovery.stdout).unwrap();
+    assert_eq!(discovered["forwards"][0]["kind"], "forward", "{discovered}");
     std::process::Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()
@@ -346,6 +353,7 @@ fn every_subcommand_prints_its_documented_json() {
     go("start", &["start"]);
     go("status", &["status"]);
     go("sync", &["sync"]);
+    go("service", &["service", "status"]);
     go("run", &["run", "--", "sh", "-c", "echo out; echo err >&2"]);
     go("serve", &["serve", "--", "true"]);
     go("shell", &["shell", "--", "echo", "hi"]);

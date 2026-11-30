@@ -11,6 +11,7 @@ pub enum Kind {
     Bool,
     Str,
     StrList,
+    IntList,
     /// A table of string values with free-form keys (`[run.env]`, `[commands]`).
     StrMap,
     Section(&'static [Field]),
@@ -46,6 +47,7 @@ pub const SYNC: &[Field] = &[
 
 pub const RUN: &[Field] = &[
     field("ram_tmp", Kind::Bool),
+    field("state_dir", Kind::Bool),
     field("env", Kind::StrMap),
     field("script", Kind::Str),
     field("git_identity", Kind::Bool),
@@ -53,6 +55,9 @@ pub const RUN: &[Field] = &[
 ];
 
 pub const SETUP: &[Field] = &[
+    field("timeout_seconds", Kind::Int),
+    field("before", Kind::Str),
+    field("after", Kind::Str),
     field("name", Kind::Str),
     field("check", Kind::Str),
     field("run", Kind::Str),
@@ -60,6 +65,9 @@ pub const SETUP: &[Field] = &[
 ];
 
 pub const ENSURE: &[Field] = &[
+    field("timeout_seconds", Kind::Int),
+    field("before", Kind::Str),
+    field("after", Kind::Str),
     field("name", Kind::Str),
     field("dir", Kind::Str),
     field("requires", Kind::StrList),
@@ -96,6 +104,18 @@ pub const TOP: &[Field] = &[
     field("run", Kind::Section(RUN)),
     field("setup", Kind::Steps(SETUP)),
     field("ensure", Kind::Steps(ENSURE)),
+    field(
+        "service",
+        Kind::Steps(&[
+            field("name", Kind::Str),
+            field("start", Kind::Str),
+            field("check", Kind::Str),
+            field("stop", Kind::Str),
+            field("ports", Kind::IntList),
+            field("autostart", Kind::Bool),
+            field("keep_awake", Kind::Bool),
+        ]),
+    ),
     field("build", Kind::Section(BUILD)),
     field("base", Kind::Section(BASE)),
     field("gate", Kind::Section(&[field("command", Kind::Str)])),
@@ -188,6 +208,16 @@ fn check_value(value: &Value, kind: Kind, path: &str) -> Result<(), String> {
             Value::String(_) => Ok(()),
             _ => wrong("a string"),
         },
+        Kind::IntList => {
+            if value
+                .as_array()
+                .is_some_and(|v| v.iter().all(Value::is_integer))
+            {
+                Ok(())
+            } else {
+                wrong("a list of integers")
+            }
+        }
         Kind::StrList => match value {
             Value::Array(items) => {
                 for (index, item) in items.iter().enumerate() {

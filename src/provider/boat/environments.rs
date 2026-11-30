@@ -145,7 +145,7 @@ pub(super) fn create(http: &Http, name: &str) -> Result<Environment, ProviderErr
         Method::Put,
         &format!("/environments/{}", entry.id),
         Some(
-            &json!({"passGithub":false,"passSecrets":true,"passSandboxCredentials":false,"passAgentsCredentials":false,"proxyAiCredentials":false}),
+            &json!({"safeForThirdParties":false,"passGithub":false,"passSecrets":true,"passSandboxCredentials":false,"passAgentsCredentials":false,"proxyAiCredentials":false}),
         ),
     )?;
     metadata(updated.environment)

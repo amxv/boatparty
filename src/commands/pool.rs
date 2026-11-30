@@ -110,10 +110,25 @@ fn show(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
             .and_then(crate::base::record)
             .map(|base| base.built_at);
         view.members = project.map(|pool| pool.members.clone()).unwrap_or_default();
-        for member in &view.members {
+        for member in &mut view.members {
             let Some(id) = &member.id else {
                 continue;
             };
+            if args.refresh
+                && member.extra.contains_key("service_spec")
+                && view
+                    .listed
+                    .iter()
+                    .flatten()
+                    .any(|s| s.id == *id && s.state == crate::provider::SandboxState::Running)
+            {
+                super::services::refresh(&ctx.paths, &view.name, id)?;
+                if let Some(current) = store.load()?.project(&view.name).and_then(|p| p.find(id)) {
+                    member
+                        .extra
+                        .insert("services".into(), json!(super::services::observed(current)));
+                }
+            }
             let pin = view
                 .listed
                 .iter()
@@ -135,6 +150,11 @@ fn show(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
                 .or(workspace_config.as_ref().filter(|p| p.name() == view.name))
                 .map(|p| p.environment())
                 .unwrap_or(member.expected_environment.as_deref());
+            let expected = if member.role == crate::state::Role::Builder {
+                None
+            } else {
+                expected
+            };
             let latest = expected.and_then(|name| {
                 versions
                     .get_or_insert_with(|| {
@@ -216,6 +236,7 @@ fn member_json(
         "name": member.name,
         "id": member.id,
         "role": member.role.as_str(),
+        "services": super::services::observed(member),
         "state": state,
         "environment_warning":warning,
         "base_warning":crate::base::member_warning(member,current_base),
@@ -317,6 +338,9 @@ fn render(ctx: &Context, view: &ProjectView, now: u64) {
         }
         line.push_str(&format!("  used {}", ago(member.last_used_at, now)));
         ctx.out.text(line);
+        for row in super::services::observed(member) {
+            ctx.out.text(super::services::summary(&row));
+        }
     }
     for sandbox in untracked(view) {
         ctx.out.text(format_args!(

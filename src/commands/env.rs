@@ -236,7 +236,15 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
         };
         let mut result = "current";
         let member = sandbox.name.clone().unwrap_or_else(|| sandbox.id.clone());
-        if matches!(action, EnvAction::Apply { .. })
+        let permanently_isolated = expected.is_some()
+            && sandbox
+                .labels
+                .get(crate::pool::LABEL_NO_ENV)
+                .is_some_and(|v| v == "true");
+        if permanently_isolated && matches!(action, EnvAction::Apply { .. }) {
+            result = "recreate";
+            ctx.out.note(format_args!("{member} was created with noEnv. Boat can change its reported environment pin on resume, but still withholds the secrets. Preserve needed files before recreating it."));
+        } else if matches!(action, EnvAction::Apply { .. })
             && sandbox.environment.warning(expected, latest).is_some()
         {
             if let Some(env) =
@@ -257,7 +265,11 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
             }
         }
         let names = variable_names(&sandbox.environment, &envs, cache.project(&pool.project));
-        let warning = sandbox.environment.warning(expected, latest);
+        let warning = if permanently_isolated {
+            Some("member was created with noEnv; recreation is required for secrets".into())
+        } else {
+            sandbox.environment.warning(expected, latest)
+        };
         if !ctx.out.is_json() {
             ctx.out.text(format_args!(
                 "{member}: {} v{}; variables: {}{}",
@@ -307,6 +319,9 @@ pub(super) fn remember(
             .iter_mut()
             .find(|m| m.id.as_deref() == Some(&sandbox.id))
         {
+            if sandbox.environment.warning(None, None).is_some() {
+                member.extra.insert("had_environment".into(), json!(true));
+            }
             member.environment = Some(sandbox.environment.clone());
             member.expected_environment = expected.map(str::to_owned);
         }
