@@ -10,8 +10,9 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
-## 0.6.0 - 2026-12-01
+## 0.6.1 - 2026-12-01
 
+- 0.6.0 was tagged but never published because its macOS build failed a test. Its changes ship here, with `fetch --move` fixed for sandbox paths that pass through a symlinked directory.
 - Security fix: base builders were created with the project's sandbox environment attached, so a build step could write environment variables or secret files into a saved base. Builders now always start without an environment, and new members no longer start from bases built before 0.6.0. Run `boatparty base build` once per project after upgrading, or new members start blank. If your project has a sandbox environment, also delete any old base you suspect holds a secret.
 - A command that succeeded keeps its exit status when its scratch directory cannot be fully removed, for example because a mount is still busy. Cleanup stays on one filesystem and prints one warning instead of failing with "command lost".
 - Run summaries include sampled peak sandbox memory, total memory, OOM kills since the previous observation and checkout disk space. The default cache floor is 20% of disk capacity, capped at 25 GB. Environment and cache pressure warnings repeat at most once per member per UTC day.
