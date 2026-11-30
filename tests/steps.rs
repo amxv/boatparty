@@ -355,6 +355,31 @@ fn run_env_reaches_the_command_expanded_in_the_checkout() {
 }
 
 #[test]
+fn failed_scratch_cleanup_preserves_command_status() {
+    let mut member = Member::new("busy-tmp", "");
+    let bin = member.root().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let rm = bin.join("rm");
+    fs::write(&rm, "#!/bin/sh\ncase \"$*\" in *\"$BOATPARTY_RUNNER_SHM\"/boatparty-*) echo busy >&2; exit 1;; esac\nexec /bin/rm \"$@\"\n").unwrap();
+    fs::set_permissions(&rm, fs::Permissions::from_mode(0o755)).unwrap();
+    member.set_env(
+        "PATH",
+        &format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+    );
+    for rc in [0, 17] {
+        let run = member.run(&format!("exit {rc}"));
+        assert_eq!(run.exit(), rc);
+        assert_eq!(
+            run.stderr
+                .matches("could not remove command scratch")
+                .count(),
+            1
+        );
+        assert!(!run.stderr.lines().any(|line| line == "busy"));
+    }
+}
+
+#[test]
 fn the_command_gets_a_private_ram_tmpdir_that_is_removed_afterwards() {
     let mut member = Member::new("tmp", "");
     let shm = member.root().join("shm");

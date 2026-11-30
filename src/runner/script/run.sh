@@ -54,7 +54,7 @@ finish() {
         if git diff --binary --full-index "$base" "$after" >"$patch"; then
           bytes="$(wc -c <"$patch" | tr -d ' ')"
         else
-          rm -f "$patch"
+          cleanup_files "$patch"
           echo "boatparty: could not record the command's file changes" >&2
         fi
       fi
@@ -73,7 +73,7 @@ finish() {
   fi
   save_dir_mtimes || echo "boatparty: recording directory mtimes failed" >&2
   unlock_checkout
-  rm -f "$state/out/$nonce.cancelled"
+  cleanup_files "$state/out/$nonce.cancelled"
   trailer "$nonce" "$rc" "$after" "$bytes" "${cpu_percent:-}"
 }
 
@@ -121,7 +121,7 @@ mode_run() {
   apply_env
   if [[ "$serve_mode" == 1 && "${11:-}" == desktop ]]; then
     desktop_start "$nonce"
-    trap 'stop_token; rm -f "$state/out/$nonce.desktop"; desktop_idle' EXIT
+    trap 'stop_token; cleanup_files "$state/out/$nonce.desktop"; desktop_idle' EXIT
     desktop_env
     if [[ "$ready_port" == - ]]; then ready_port=window; fi
   else
@@ -140,7 +140,9 @@ mode_run() {
   # slow; a private RAM TMPDIR keeps scratch I/O off the disk.
   shm="${BOATPARTY_RUNNER_SHM:-/dev/shm}"
   if [[ "$bp_ram_tmp" == 1 && -d "$shm" && -w "$shm" ]]; then
-    find "$shm" -maxdepth 1 -name 'boatparty-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+    while IFS= read -r -d '' stale; do
+      cleanup_tree "$stale" "stale scratch" 2>/dev/null
+    done < <(find "$shm" -maxdepth 1 -type d -name 'boatparty-*' -mmin +1440 -print0 2>/dev/null)
     run_tmp="$shm/boatparty-$nonce"
     old_tmp="${TMPDIR-}"
     mkdir -m 700 "$run_tmp" 2>/dev/null || mkdir -p "$run_tmp"
@@ -198,16 +200,15 @@ mode_run() {
     wait "$ready" 2>/dev/null || true
   fi
   stop_token
-  rm -f "$state/out/$nonce.pid" "$state/out/$nonce.serve" "$state/out/$nonce.owner"
+  cleanup_files "$state/out/$nonce.pid" "$state/out/$nonce.serve" "$state/out/$nonce.owner"
   if [[ -n "$run_tmp" ]]; then
-    chmod -R u+rwx "$run_tmp" 2>/dev/null || true
-    rm -rf "$run_tmp"
+    cleanup_tree "$run_tmp" "command scratch"
     if [[ -n "$old_tmp" ]]; then export TMPDIR="$old_tmp"; else unset TMPDIR; fi
   fi
   exec 5>&-
   trim_caches || echo "boatparty: cache pruning failed" >&2
   finish "$nonce" "$rc" "$wip" 1
-  maybe_maintain
+  maybe_maintain || true
   exit "$rc"
 }
 

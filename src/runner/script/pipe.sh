@@ -110,7 +110,7 @@ mode_pipe() {
     wait "$watcher" 2>/dev/null || true
   fi
   stop_token
-  rm -f "$state/out/$nonce.pid" "$state/out/$nonce.cancelled" "$fifo"
+  cleanup_files "$state/out/$nonce.pid" "$state/out/$nonce.cancelled" "$fifo"
   trailer "$nonce" "$rc" - 0
   exit "$rc"
 }

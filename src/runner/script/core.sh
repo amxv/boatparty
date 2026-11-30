@@ -101,6 +101,17 @@ lock_checkout() {
     perl -e 'flock(STDIN, 2) or die "cannot lock checkout: $!"' <&9
   fi
 }
+# Never let a failed cleanup replace a command's exit status or flood stderr.
+cleanup_files() {
+  rm -f -- "$@" 2>/dev/null || echo "boatparty: could not remove command bookkeeping" >&2
+}
+
+cleanup_tree() {
+  local flag=--one-file-system
+  [[ "$OSTYPE" != darwin* ]] || flag=-x
+  rm -rf "$flag" -- "$1" 2>/dev/null || echo "boatparty: could not remove $2" >&2
+}
+
 unlock_checkout() { exec 9>&-; }
 
 needfull() {

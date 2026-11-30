@@ -139,7 +139,7 @@ stop_token() {
     cred_pid=""
   fi
   if [[ -n "$cred_dir" ]]; then
-    rm -rf "$cred_dir"
+    cleanup_tree "$cred_dir" "credential socket directory"
     cred_dir=""
   fi
   unset BOATPARTY_CREDENTIAL_SOCKET
