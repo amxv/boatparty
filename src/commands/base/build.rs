@@ -177,6 +177,7 @@ fn sequence(
     let name = project.name();
     let provider = wctx.provider.as_ref();
     let id = up.sandbox.id.clone();
+    verify_builder(&provider.get(&id)?)?;
     let spec = RunnerSpec::new(project.config());
 
     // 2 and 3: the base ref as if it were checked out, then the steps and
@@ -317,6 +318,7 @@ fn sequence(
         "saving {} ({id}) as {snapshot_name}",
         builder.name
     ));
+    verify_builder(&provider.get(&id)?)?;
     let size_bytes = save(ctx, provider, &id, &snapshot_name, interrupts)?;
     phases.lap("save");
 
@@ -332,7 +334,7 @@ fn sequence(
         git_ref: Some(base_ref.name.clone()),
         branch: base_ref.branch.clone(),
         size_bytes,
-        extra: serde_json::Map::new(),
+        extra: [("isolated_builder".into(), serde_json::Value::Bool(true))].into(),
     };
     let value = record.to_value();
     pool.store.update(|state| {
@@ -415,6 +417,20 @@ fn settle(host: &SshRunner, project: &str, spec: &str) -> Result<(), AppError> {
             ),
         ));
     }
+}
+
+fn verify_builder(sandbox: &Sandbox) -> Result<(), AppError> {
+    if sandbox
+        .labels
+        .get(crate::pool::LABEL_NO_ENV)
+        .map(String::as_str)
+        != Some("true")
+        || sandbox.environment.warning(None, None).is_some()
+    {
+        return Err(AppError::new("base_build_failed", "builder has a named environment or unverified environment history; refusing to publish its disk")
+            .with_hint("preserve needed files, remove the old builder and rebuild on a fresh builder"));
+    }
+    Ok(())
 }
 
 fn hydration_timeout() -> Duration {

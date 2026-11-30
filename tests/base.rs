@@ -311,6 +311,13 @@ fn position(lines: &[String], from: usize, wanted: &str) -> usize {
 #[test]
 fn a_build_runs_its_steps_in_order_and_records_the_base() {
     let setup = project("base-order");
+    let config = setup.repo().join("boatparty.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        format!("{text}\n[sandbox]\nenvironment='project-secrets'\n"),
+    )
+    .unwrap();
     let world = world();
     let boat = boat(&setup, Arc::clone(&world));
     let output = setup

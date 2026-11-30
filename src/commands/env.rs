@@ -225,6 +225,15 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
         if selected.as_ref().is_some_and(|id| *id != sandbox.id) {
             continue;
         }
+        let builder = sandbox
+            .labels
+            .get(crate::pool::LABEL_ROLE)
+            .is_some_and(|r| r == "builder");
+        let (expected, latest, target) = if builder {
+            (None, None, None)
+        } else {
+            (expected, latest, target)
+        };
         let mut result = "current";
         let member = sandbox.name.clone().unwrap_or_else(|| sandbox.id.clone());
         if matches!(action, EnvAction::Apply { .. })

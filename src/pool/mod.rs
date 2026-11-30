@@ -47,6 +47,7 @@ use policy::{Limits, Reassign, WaitFor};
 const RUNNING_RECHECK: Duration = Duration::from_secs(10);
 
 pub const LABEL_PROJECT: &str = "boatparty.project";
+pub const LABEL_NO_ENV: &str = "boatparty.no-env";
 pub const LABEL_ROLE: &str = "boatparty.role";
 
 pub const LABEL_BASE: &str = "boatparty.base-built-at";

@@ -148,3 +148,7 @@ stale_inputs = ["Cargo.lock", "rust-toolchain.toml"]
 | Large Rust, C++ or Go build | Yes: the first build on a new member is the slow part |
 | Monorepo with heavy `node_modules` | Yes |
 | Many short-lived worktrees (agents) | Yes: each new worktree may need a new member |
+
+## Builder environment history
+
+New builders explicitly request `noEnv`, including in projects with a named environment. Before warming or saving the disk, boatparty checks the creation label and the provider pin. It refuses a builder with a named environment or unknown creation history. Preserve any needed files before removing an old builder. Base records created before these checks are skipped on new member creation. Rebuild on a fresh builder to publish a verified base.

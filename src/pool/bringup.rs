@@ -493,7 +493,17 @@ fn base_for(pool: &Pool<'_>, role: Role) -> Result<Option<BaseRecord>, AppError>
         return Ok(None);
     }
     let state = pool.store.load()?;
-    Ok(state.project(&pool.project).and_then(base::record))
+    let base = state.project(&pool.project).and_then(base::record);
+    if base
+        .as_ref()
+        .is_some_and(|b| b.extra.get("isolated_builder").and_then(|v| v.as_bool()) != Some(true))
+    {
+        pool.out.note(
+            "skipping a base with unverified environment history; rebuild on a clean builder",
+        );
+        return Ok(None);
+    }
+    Ok(base)
 }
 
 /// Create the member's sandbox with its recorded idempotency key, admitted
@@ -569,13 +579,20 @@ fn create(
                         .map_or_else(|| "blank".to_string(), |base| base.built_at.to_string()),
                 );
             }
+            let environment = match member.role {
+                Role::Builder => None,
+                _ => pool.environment.clone(),
+            };
+            if environment.is_none() {
+                labels.insert(super::LABEL_NO_ENV.into(), "true".into());
+            }
             let request = CreateSandbox {
                 name: member.name.clone(),
                 size: options.size,
                 ttl_seconds: options.ttl_seconds,
                 labels,
-                no_env: pool.environment.is_none(),
-                environment: pool.environment.clone(),
+                no_env: environment.is_none(),
+                environment,
                 idempotency_key: record.borrow().create_key.clone(),
                 from: base.as_ref().map(|base| base.snapshot.clone()),
             };
