@@ -10,6 +10,12 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
+## Unreleased
+
+- Fixed missing variables and secret files on members restored from a base. In a project with a named environment, the builder now uses a temporary, credential-disabled environment. Boatparty deletes it before warm-up. A member restored from that base can receive its own environment.
+- After upgrading a project with a 0.6.x no-env base and a named environment, preserve sandbox-only files, run `boatparty base rm`, then `boatparty base build`. Run `boatparty rm MEMBER` for each affected pool or gate member and rerun the command that uses it. New members start blank until a compatible base exists.
+- `env status` and `env apply` identify variable names as pin configuration and report whether delivery is withheld or unverified. Doctor reports unverified member delivery when environment settings permit secrets.
+
 ## 0.6.2 - 2026-12-01
 
 - `secret set`, `env status` and `doctor` warn when a project environment stores secrets but withholds them from sandboxes, and show the secrets-only repair command. Environments created by `secret set --create` in 0.4.0 through 0.5.4 have this problem.

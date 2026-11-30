@@ -289,7 +289,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
 
 ### Secrets and environment pins
 
-Names only. For older pins, boatparty uses locally observed names for the last 32 versions of that environment. A null names field means names are unavailable for that pin. Apply reports current, upgraded or recreate per member. Run and serve result frames and status and pool member rows include a nullable `base_warning` describing an older, blank or unknown base when a current local base exists. Status and pool members have a nullable `environment_warning`. When the project has no configured environment, `env status` reports top-level `environment` and `version` as null. A member on the provider default retains its reported `environment` (`"base"`) and `version` (`1`), with `warning: null`. `env apply` reports `current` for that member.
+`names` lists variable names from the environment configuration. Member `delivery` is `withheld` for a credential-disabled pin, a verified isolated builder, or known no-env ancestry on a member expecting secrets, or `unverified`. Neither status nor apply reads variables or files inside the sandbox. For older pins, boatparty uses locally observed names for the last 32 versions of that environment. A null names field means names are unavailable for that pin. Apply reports current, upgraded or recreate per member. Run and serve result frames and status and pool member rows include a nullable `base_warning` describing an older, blank or unknown base when a current local base exists. Status and pool members have a nullable `environment_warning`. When the project has no configured environment, `env status` reports top-level `environment` and `version` as null. A member on the provider default retains its reported `environment` (`"base"`) and `version` (`1`), with `warning: null`. `env apply` reports `current` for that member.
 
 `secret set`, `env status` and `env apply` return a nullable `delivery_warning`. When the configured environment withholds secrets, it explains how to enable secrets-only delivery. The doctor check `secret_delivery` reports the condition and repair command in the current project.
 
@@ -318,14 +318,14 @@ Names only. For older pins, boatparty uses locally observed names for the last 3
 
 <!-- shape: env status -->
 ```json
-{"ok": true, "environment": "ci", "version": 3, "delivery_warning": null, "members": [{"id":"bx_app","member":"bp-app-1","environment":"ci","version":3,"warning":null,"action":null,"names":["TOKEN"]}]}
+{"ok": true, "environment": "ci", "version": 3, "delivery_warning": null, "members": [{"id":"bx_app","member":"bp-app-1","environment":"ci","version":3,"warning":null,"action":null,"delivery":"unverified","names":["TOKEN"]}]}
 ```
 
 #### env apply
 
 <!-- shape: env apply -->
 ```json
-{"ok": true, "environment": "ci", "version": 3, "delivery_warning": null, "members": [{"id":"bx_app","member":"bp-app-1","environment":"ci","version":3,"warning":null,"action":"upgraded","names":["TOKEN"]}]}
+{"ok": true, "environment": "ci", "version": 3, "delivery_warning": null, "members": [{"id":"bx_app","member":"bp-app-1","environment":"ci","version":3,"warning":null,"action":"upgraded","delivery":"unverified","names":["TOKEN"]}]}
 ```
 
 ### status
@@ -783,7 +783,7 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
 
 ### base build
 
-`base` is the recorded base; `builder` the builder sandbox and how it was brought up; `phases` the seconds each step took, by name.
+`environment_capable` means this base supports restoring members on a named environment. Missing or false excludes the base when a project requests an environment. `base` is the recorded base; `builder` the builder sandbox and how it was brought up; `phases` the seconds each step took, by name.
 
 <!-- shape: base build -->
 ```json
@@ -798,6 +798,7 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
     "built_at": 1794730331934,
     "builder_id": "bx_b",
     "isolated_builder": true,
+    "environment_capable": true,
     "mode": "head",
     "ref": "refs/remotes/origin/main",
     "branch": "main",
@@ -850,6 +851,7 @@ A gate streams stdout, stderr and events like `run`. Its result names the exact 
     "built_at": 1794730331934,
     "builder_id": "bx_b",
     "isolated_builder": true,
+    "environment_capable": true,
     "mode": "head",
     "ref": "refs/remotes/origin/main",
     "branch": "main",

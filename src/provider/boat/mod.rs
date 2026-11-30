@@ -44,6 +44,15 @@ impl Provider for BoatProvider {
     ) -> Result<crate::provider::Environment, ProviderError> {
         environments::create(&self.http, name)
     }
+    fn create_builder_environment(
+        &self,
+        name: &str,
+    ) -> Result<crate::provider::Environment, ProviderError> {
+        environments::create_builder(&self.http, name)
+    }
+    fn delete_environment(&self, id: &str) -> Result<(), ProviderError> {
+        environments::delete(&self.http, id)
+    }
     fn change_secret(
         &self,
         id: &str,

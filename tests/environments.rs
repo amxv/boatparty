@@ -56,6 +56,7 @@ fn safe_creation_secret_changes_and_scoped_member_upgrade() {
             "envContents":format!("TOKEN={MARKER}"),"passSecrets":true,"safeForThirdParties":false});
         let sandbox = json!({"id":ID,"state":"idle","name":"bp-app-1","environment":"app","environmentVersion":pinned.load(Ordering::SeqCst)});
         let value = match (r.method.as_str(), path) {
+            ("GET", "/limits") => json!({}),
             ("GET" | "POST", "/environments") => json!({"environments":[entry]}),
             ("PUT", "/environments/e-1") => {
                 let body: Value = serde_json::from_str(&r.body).unwrap();
@@ -129,6 +130,7 @@ fn safe_creation_secret_changes_and_scoped_member_upgrade() {
             .unwrap()
             .contains("expected app v2")
     );
+    assert_eq!(state["members"][0]["delivery"], "unverified");
     assert_eq!(state["members"][0]["names"], json!(["TOKEN"]));
     let applied = call(&["env", "apply", "--all"], None, "env apply");
     assert_eq!(applied["members"][0]["action"], "upgraded");
@@ -142,6 +144,20 @@ fn safe_creation_secret_changes_and_scoped_member_upgrade() {
             .contains("Legacy builder")
     );
     assert!(applied["delivery_warning"].is_null());
+    let doctor = setup
+        .cmd(&boat)
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "secret_delivery")
+        .unwrap();
+    assert_eq!(check["status"], "skipped");
+    assert!(check["detail"].as_str().unwrap().contains("unverified"));
     call(&["secret", "rm", "TOKEN"], None, "secret rm");
     call(&["secret", "set", "FAIL"], Some(MARKER), "error");
     call(&["secret", "set", "TOKEN", MARKER], None, "error");

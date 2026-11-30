@@ -75,11 +75,15 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
             }
         }
         let expected = if member.role == crate::state::Role::Builder {
-            None
+            crate::base::isolation::builder_environment(member)
         } else {
             expected
         };
-        let latest = expected.and(latest);
+        let latest = if member.role == crate::state::Role::Builder {
+            expected.map(|_| 1)
+        } else {
+            expected.and(latest)
+        };
         if let Some(s) = &sandbox {
             super::env::remember(&pool.store, &project, s, expected)?;
         }

@@ -151,7 +151,7 @@ fn show(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
                 .map(|p| p.environment())
                 .unwrap_or(member.expected_environment.as_deref());
             let expected = if member.role == crate::state::Role::Builder {
-                None
+                crate::base::isolation::builder_environment(member)
             } else {
                 expected
             };

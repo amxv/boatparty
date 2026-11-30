@@ -116,11 +116,21 @@ boatparty env status
 ```
 
 ```text
-bp-app-1: app v1; variables: DATABASE_URL; env: app v1 (expected app v2)
-bp-app-2: app v2; variables: DATABASE_URL, STRIPE_KEY
+bp-app-1: app v1; pin variables: DATABASE_URL; member delivery: unverified; env: app v1 (expected app v2)
+bp-app-2: app v2; pin variables: DATABASE_URL, STRIPE_KEY; member delivery: unverified
 ```
 
-`env status` lists each member with its environment, pinned version and the variable names it receives.
+`env status` lists the pin and its configured variable names. A member with known no-env ancestry can withhold both variables and files even on the current pin. Doctor checks the environment switches. To verify delivery, test in the member without printing the secret, for example `boatparty shell -- sh -c 'test -n "$DATABASE_URL" && test -r "$HOME/service-credentials"'`. Substitute a variable expected to be nonempty and the actual path of a configured file.
+
+### Replacing a 0.6.x no-env base
+
+Projects that use a named environment and built a base with 0.6.1 or 0.6.2 need a fresh builder. After upgrading boatparty:
+
+1. Use `boatparty env status` and `boatparty base status` to identify members and the builder. Preserve sandbox-only files you need before removing them.
+2. Run `boatparty base rm` without `--keep-builder`, then `boatparty base build` without `--from`.
+3. Run `boatparty rm MEMBER` for each affected pool or gate member. Rerun its original command to create a member from the replacement base and test its variable and file. A pin upgrade cannot repair a no-env snapshot lineage.
+
+### Applying a newer version
 
 ```bash
 boatparty env apply bp-app-1    # upgrade one member
@@ -145,7 +155,7 @@ Environments created with `secret set --create` in versions 0.4.0 through 0.5.4 
    ```
 
    This creates a new version. If your environment intentionally provides other credentials, review those switches first.
-3. Run `boatparty env apply MEMBER` for each intended member, then `boatparty env status`. If the selected member still needs recreation, follow the preservation and replacement steps above. Run `boatparty base build` to replace a retired base with one built on a fresh no-env builder.
+3. Run `boatparty env apply MEMBER` for each intended member, then `boatparty env status`. If the selected member still needs recreation, follow the preservation and replacement steps above. Run `boatparty base build` to replace a retired base with one built on a fresh isolated builder.
 
 **Avoid `boat env upgrade ENV` while a legacy builder is pinned to ENV.** That provider command can upgrade a stopped legacy builder. It can receive variables and files when it next resumes. A saved base is a frozen disk and does not receive new environment versions. A sandbox deployed from it has its own environment settings.
 
@@ -170,6 +180,6 @@ boatparty treats these as secrets and never puts them in an argument list, a log
 - `pipe` input and `secret set` values;
 - `expose` and `desktop` URLs, which are printed once on stdout and never stored.
 
-Sandboxes created without an environment do not receive your boat account's stored credentials either: the base builder, for example, is always created that way, so a saved base never contains secrets.
+Boatparty keeps the project environment off the base builder. In a project with secrets it attaches a new, credential-disabled environment exclusively to the builder and retires it before warming the disk.
 
-A member created with `noEnv` keeps that protection across resumes. Boat supports choosing a named environment on resume, but its no-env protection is one-way. For these members, `env apply` reports the need for recreation. Preserve any sandbox-only files first. Builders always require a verified no-environment creation history. [Boat resume API](https://docs.boat.dev/api/reference/sandboxes/resume-sandbox)
+A member created with `noEnv` keeps that protection across resumes. Boat supports choosing a named environment on resume, but its no-env protection is one-way. For these members, `env apply` reports the need for recreation. Preserve any sandbox-only files first. Builders require verified isolation at creation and a matching provider pin. [Boat resume API](https://docs.boat.dev/api/reference/sandboxes/resume-sandbox)

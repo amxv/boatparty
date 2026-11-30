@@ -240,10 +240,10 @@ fn delivery_check(ctx: &Context, provider: &dyn provider::Provider) -> Option<Ch
     Some(match env {
         Ok(env) => match super::env::delivery_issue(&env) {
             Some((detail, fix)) => Check::warn("secret_delivery", detail, fix),
-            None => Check::ok(
+            None => Check::skipped(
                 "secret_delivery",
                 format!(
-                    "environment {name} v{} enables secret delivery",
+                    "environment {name} v{} permits secrets. Variable and file delivery inside members is unverified",
                     env.version
                 ),
             ),

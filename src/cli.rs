@@ -664,11 +664,11 @@ pub enum BaseAction {
                       the checkout, waits until the builder's files are complete, stops it and \
                       saves it as the saved snapshot bp-<project>. The base is recorded only \
                       once the save is ready, so a failed build leaves the previous base in \
-                      use. The builder gets no account secrets (noEnv) and no credential is \
+                      use. The builder is isolated from project environment secrets and no credential is \
                       written to its disk."
     )]
     Build {
-        /// Seed a new builder from a stopped member created without an environment.
+        /// Seed from a stopped no-env member (projects without a named environment).
         #[arg(long, value_name = "MEMBER")]
         from: Option<String>,
     },

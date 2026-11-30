@@ -125,7 +125,7 @@ member can discard remote writes made since that snapshot.
 ## Project environments, servers and gate files
 
 - Manage environment variables with `secret set KEY` (stdin), `secret rm KEY` and `secret list`. Add `--create` to configure a new secrets-only environment. New keys include `environment.read` and `environment.write`.
-- If secrets are stored but absent, run `boatparty doctor` in the project to check effective delivery. Preserve needed files and retire any legacy base and builder pinned to the environment before a global Boat upgrade. Use the printed secrets-only repair and `boatparty env apply MEMBER` for scoped upgrades.
+- If secrets are stored but absent, run `boatparty doctor` in the project to check the environment switches. Test variable and file presence inside the member to verify delivery. Preserve needed files and retire any legacy base and builder pinned to the environment before a global Boat upgrade. Use the printed secrets-only repair and `boatparty env apply MEMBER` for scoped upgrades.
 - Inspect member pins with `env status` and upgrade selected members with `env apply [MEMBER|--all]`. Status, pool, run and serve flag stale environments.
 - Built-in presets skip empty checkouts. Ensure supports `requires` and honors a passing first check.
 - `serve --forward auto:PORT` and `forward PORT --local auto` choose a free local port. Serve exports `BOATPARTY_FORWARD_URL`, `BOATPARTY_FORWARD_URLS` and `BOATPARTY_FORWARD_<REMOTEPORT>_URL` before expanding `[run.env]`.
@@ -140,4 +140,5 @@ On a warm connection the environment check uses local observations. Run `env sta
 - Configure `[[service]]` with name, start, check and stop. Use `service up|down|status [NAME]`. A helper gets its own session and persistent TMPDIR. Ports default to empty. `autostart = true` starts it during preparation. `keep_awake = true` keeps a healthy member running and **costs VM time**. Both default to false.
 - For repeated screenshots use `fetch --merge --move shots evidence/`. Both flags are opt-in. Merge preserves local-only files. Move removes unchanged source files only after verified installation.
 - Setup and ensure default to layered file order and 600 seconds per step. Use `before = "pnpm-install"`, `after = "tools"` or `timeout_seconds = 1800` on the step.
-- A new base builder starts blank by default. `base build --from MEMBER` requires a stopped source created without an environment and a fresh builder slot. Never seed with project credentials on disk.
+- In a project with a named environment, preserve sandbox-only files and replace a 0.6.x no-env base with `base rm` and `base build`. Remove and recreate affected members.
+- A new base builder starts blank by default. In projects without a named environment, `base build --from MEMBER` requires a stopped source created without an environment and a fresh builder slot. Never seed with project credentials on disk.

@@ -26,6 +26,7 @@ struct Box_ {
     deleted: bool,
     labels: Value,
     injected_env: bool,
+    environment: Value,
 }
 
 #[derive(Default)]
@@ -36,6 +37,8 @@ struct World {
     /// The builder's files never become complete.
     hydrate_never: bool,
     inject_builder_env: bool,
+    builder_environment: Option<Value>,
+    unsafe_environment: bool,
     /// What the next save ends as.
     save_ends: String,
     created: u32,
@@ -54,7 +57,8 @@ fn sandbox_json(id: &str, sandbox: &Box_, hydrated: bool) -> Value {
     json!({
         "id": id, "name": sandbox.name, "state": sandbox.state, "hydrated": hydrated,
         "labels": sandbox.labels,
-        "environment": sandbox.injected_env.then_some("named-secrets"),
+        "environment": if sandbox.injected_env {json!("named-secrets")} else {sandbox.environment.clone()},
+        "environmentVersion": if sandbox.environment.is_string() {Some(1)} else {None},
         "type": "default", "archiveAfter": "2026-11-15T12:15:00Z",
     })
 }
@@ -99,6 +103,24 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
             .to_string()
         };
         match (request.method.as_str(), parts.as_slice()) {
+            ("POST", ["environments"]) => {
+                let req: Value = serde_json::from_str(&request.body).unwrap();
+                assert_eq!(req["safeForThirdParties"], true);
+                let env = json!({"name":req["name"],"id":"e-builder","latestVersionNumber":1,
+                    "safeForThirdParties":true,"proxyAiCredentials":world.unsafe_environment,"passSecrets":true,
+                    "effective":{"passGithub":false,"passSecrets":false,"passAgentsCredentials":false,"passSandboxCredentials":false}});
+                world.builder_environment = Some(env.clone());
+                Reply::json(200, &json!({"environments":[env]}).to_string())
+            }
+            ("DELETE", ["environments", "e-builder"]) => {
+                world.builder_environment = None;
+                Reply::json(200, "{}")
+            }
+            ("GET", ["environments"]) => Reply::json(
+                200,
+                &json!({"environments":world.builder_environment.iter().collect::<Vec<_>>()})
+                    .to_string(),
+            ),
             ("GET", ["sandboxes"]) => {
                 let hydrate_never = world.hydrate_never;
                 let listed: Vec<Value> = world
@@ -135,6 +157,7 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
                     deleted: false,
                     labels: body["labels"].clone(),
                     injected_env: world.inject_builder_env,
+                    environment: body["environment"].clone(),
                 };
                 let json = sandbox_json(&id, &sandbox, true);
                 world.sandboxes.insert(id, sandbox);
@@ -352,14 +375,17 @@ fn a_build_runs_its_steps_in_order_and_records_the_base() {
     let lines = setup.event_lines();
     let create = position(&lines, 0, "provider POST /sandboxes ");
     assert!(
-        lines[create].contains("\"noEnv\":true"),
+        lines[create].contains("\"noEnv\":false"),
         "{}",
         lines[create]
     );
     assert!(lines[create].contains("\"boatparty.role\":\"builder\""));
     assert!(lines[create].contains("\"name\":\"bp-app-builder\""));
     assert!(!lines[create].contains("\"from\""));
-    assert!(!lines[create].contains("\"environment\""));
+    assert!(lines[create].contains("\"environment\":\"bp-builder-"));
+    assert!(!lines[create].contains("project-secrets"));
+    position(&lines, create, "provider DELETE /environments/e-builder");
+    assert_eq!(report["base"]["environment_capable"], true);
     let run = position(&lines, create, "ssh-run");
     let settle = position(&lines, run, "ssh-settle");
     let hydration = position(&lines, settle, "provider GET /sandboxes/bx_b");
@@ -423,6 +449,47 @@ fn a_build_runs_its_steps_in_order_and_records_the_base() {
     #[cfg(target_os = "linux")]
     assert!(unused.exists());
     assert_eq!(world.lock().unwrap().created, 1);
+    let mark = setup.event_lines().len();
+    setup.start(&boat);
+    let lines = setup.event_lines();
+    let member = &lines[position(&lines, mark, "provider POST /sandboxes ")];
+    assert!(
+        member.contains("\"from\":\"bp-app\"")
+            && member.contains("\"environment\":\"project-secrets\"")
+    );
+
+    // A 0.6.x isolated base lacks the new capability marker.
+    setup.cmd(&boat).args(["rm"]).assert().success();
+    let path = setup.home().join("state/state.json");
+    let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    old["projects"]["app"]["base"]
+        .as_object_mut()
+        .unwrap()
+        .remove("environment_capable");
+    fs::write(&path, old.to_string()).unwrap();
+    let mark = setup.event_lines().len();
+    setup.start(&boat);
+    let lines = setup.event_lines();
+    assert!(!lines[position(&lines, mark, "provider POST /sandboxes ")].contains("\"from\""));
+}
+
+#[test]
+fn unsafe_temporary_environment_prevents_builder_creation() {
+    let setup = project("base-isolation-settings");
+    let config = setup.repo().join("boatparty.toml");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(config)
+        .unwrap()
+        .write_all(b"\n[sandbox]\nenvironment='app'\n")
+        .unwrap();
+    let world = world();
+    world.lock().unwrap().unsafe_environment = true;
+    let boat = boat(&setup, Arc::clone(&world));
+    setup.cmd(&boat).args(["base", "build"]).assert().code(125);
+    let world = world.lock().unwrap();
+    assert!(world.builder_environment.is_none());
+    assert!(world.sandboxes.is_empty());
 }
 
 #[test]

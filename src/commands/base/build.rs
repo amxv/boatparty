@@ -110,6 +110,12 @@ pub(crate) fn build(
     ));
     let mut seed = None;
     if let Some(source) = from {
+        if pool.environment.is_some() {
+            return Err(AppError::new(
+                "base_build_failed",
+                "a no-env seed would permanently withhold member secrets; use base build without --from for a project environment",
+            ));
+        }
         let member = pool.resolve(Some(source))?;
         let id = member
             .id
@@ -235,7 +241,7 @@ fn sequence(
     let name = project.name();
     let provider = wctx.provider.as_ref();
     let id = up.sandbox.id.clone();
-    verify_isolated(&up.member, &provider.get(&id)?)?;
+    verify_builder(pool, &up.member, &provider.get(&id)?)?;
     let spec = RunnerSpec::new(project.config());
 
     // 2 and 3: the base ref as if it were checked out, then the steps and
@@ -376,7 +382,7 @@ fn sequence(
         "saving {} ({id}) as {snapshot_name}",
         builder.name
     ));
-    verify_isolated(&up.member, &provider.get(&id)?)?;
+    verify_builder(pool, &up.member, &provider.get(&id)?)?;
     let size_bytes = save(ctx, provider, &id, &snapshot_name, interrupts)?;
     phases.lap("save");
 
@@ -392,9 +398,15 @@ fn sequence(
         git_ref: Some(base_ref.name.clone()),
         branch: base_ref.branch.clone(),
         size_bytes,
-        extra: [("isolated_builder".into(), serde_json::Value::Bool(true))]
-            .into_iter()
-            .collect(),
+        extra: [
+            ("isolated_builder".into(), json!(true)),
+            (
+                "environment_capable".into(),
+                json!(base::isolation::builder_environment(&up.member).is_some()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
     };
     let value = record.to_value();
     pool.store.update(|state| {
@@ -493,6 +505,14 @@ impl Drop for SeedSnapshot<'_> {
                 self.name
             ));
         }
+    }
+}
+
+fn verify_builder(pool: &Pool<'_>, member: &Member, sandbox: &Sandbox) -> Result<(), AppError> {
+    if pool.environment.is_some() || base::isolation::builder_environment(member).is_some() {
+        base::isolation::verify(member, sandbox, pool.provider)
+    } else {
+        verify_isolated(member, sandbox)
     }
 }
 

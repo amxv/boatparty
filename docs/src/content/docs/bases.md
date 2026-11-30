@@ -38,7 +38,7 @@ flowchart LR
 5. Settles the checkout, waits until the builder's files are completely stored, and stops it.
 6. Saves it at boat as the snapshot `bp-<project>`.
 
-The new base is recorded only once the snapshot is ready, so a failed build leaves the previous base in use. The builder requests a disk without an account environment. Any files your warm command or setup steps write can enter the snapshot. Setup and ensure steps have a 600-second default timeout. Set `timeout_seconds = 1800` on a step that needs longer.
+The new base is recorded only once the snapshot is ready, so a failed build leaves the previous base in use. The builder starts without the project's environment secrets. Any files your warm command or setup steps write can enter the snapshot. Setup and ensure steps have a 600-second default timeout. Set `timeout_seconds = 1800` on a step that needs longer.
 
 ## What a base changes
 
@@ -151,8 +151,10 @@ stale_inputs = ["Cargo.lock", "rust-toolchain.toml"]
 
 ## Builder environment history
 
-New builders explicitly request `noEnv`, including in projects with a named environment. Before warming or saving the disk, boatparty checks the creation label and the provider pin. It refuses a builder with a named environment or unknown creation history. Preserve any needed files before removing an old builder. Base records created before these checks are skipped on new member creation. Rebuild on a fresh builder to publish a verified base.
+In a project with a named environment, boatparty creates an empty v1 environment marked safe for third parties, checks that all credential types and proxy AI credentials are disabled, and creates the blank builder on it. Boatparty deletes this temporary environment before warm-up, so an environment-wide upgrade cannot add secrets to the builder. Before warming and before saving, boatparty checks the original sandbox identity, creation label, pin and retirement of the temporary environment. A project without a named environment uses a `noEnv` builder. Its snapshot can only serve members that also request no environment.
+
+If you add a named environment to a project with a no-env base, or upgrade a project with a 0.6.x no-env base, follow the [base replacement steps](/docs/secrets-and-environments#replacing-a-06x-no-env-base).
 
 Before changing secret delivery or upgrading member pins, check for a legacy builder on the named environment. A provider-wide upgrade can re-pin that builder even while stopped. See [Repairing withheld secrets](/docs/secrets-and-environments#repairing-withheld-secrets-after-upgrading-boatparty).
 
-By default, the first build creates a blank builder and later builds reuse its disk. To seed a new builder, run `boatparty base build --from MEMBER` with an idle, stopped member created with verified no-environment history. The command uses a temporary saved snapshot, which requires snapshot capacity. It refuses members created with a named environment, members whose environment history is unknown and projects with an existing builder. The source disk can still contain credentials written by your own commands. Inspect it before using it as a shared base.
+By default, the first build creates a blank builder and later builds reuse its disk. In a project without a named environment, to seed a new builder, run `boatparty base build --from MEMBER` with an idle, stopped member created with verified no-environment history. The command uses a temporary saved snapshot, which requires snapshot capacity. It refuses members created with a named environment, members whose environment history is unknown and projects with an existing builder. The source disk can still contain credentials written by your own commands. Inspect it before using it as a shared base.

@@ -268,21 +268,39 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
                 .project(&pool.project)
                 .and_then(|p| p.find(&sandbox.id))
                 .is_some_and(|m| m.role == crate::state::Role::Builder);
+        let local = cache
+            .project(&pool.project)
+            .and_then(|p| p.find(&sandbox.id));
+        let builder_env = local.and_then(crate::base::isolation::builder_environment);
         let (expected, latest, target) = if builder {
-            (None, None, None)
+            (builder_env, builder_env.map(|_| 1), None)
         } else {
             (expected, latest, target)
         };
         let mut result = "current";
         let member = sandbox.name.clone().unwrap_or_else(|| sandbox.id.clone());
-        let permanently_isolated = expected.is_some()
-            && sandbox
-                .labels
-                .get(crate::pool::LABEL_NO_ENV)
-                .is_some_and(|v| v == "true");
+        let incompatible_base = cache
+            .project(&pool.project)
+            .and_then(crate::base::record)
+            .is_some_and(|b| {
+                b.extra.get("isolated_builder") == Some(&json!(true))
+                    && b.extra.get("environment_capable") != Some(&json!(true))
+                    && sandbox
+                        .labels
+                        .get(crate::pool::LABEL_BASE)
+                        .and_then(|v| v.parse::<u64>().ok())
+                        == Some(b.built_at)
+            });
+        let permanently_isolated = !builder
+            && expected.is_some()
+            && (incompatible_base
+                || sandbox
+                    .labels
+                    .get(crate::pool::LABEL_NO_ENV)
+                    .is_some_and(|v| v == "true"));
         if permanently_isolated && matches!(action, EnvAction::Apply { .. }) {
             result = "recreate";
-            ctx.out.note(format_args!("{member} was created with noEnv. Boat can change its reported environment pin on resume, but still withholds the secrets. Preserve needed files before recreating it."));
+            ctx.out.note(format_args!("{member} has no-env creation or snapshot ancestry. Preserve needed files and replace any no-env base before recreating this member."));
         } else if matches!(action, EnvAction::Apply { .. })
             && sandbox.environment.warning(expected, latest).is_some()
         {
@@ -299,16 +317,29 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
             }
         }
         let names = variable_names(&sandbox.environment, &envs, cache.project(&pool.project));
-        let warning = if builder && sandbox.environment.warning(None, None).is_some() {
+        let warning = if builder && sandbox.environment.warning(expected, latest).is_some() {
             Some("Legacy builder is pinned to an environment. A global Boat upgrade can deliver secrets to it, including on resume. Preserve needed files and replace the old base and builder before a global upgrade.".into())
         } else if permanently_isolated {
-            Some("member was created with noEnv; recreation is required for secrets".into())
+            Some("member has no-env ancestry; recreation from a compatible base is required for secrets".into())
         } else {
             sandbox.environment.warning(expected, latest)
         };
+        let withheld_by_pin = envs.iter().any(|env| {
+            Some(&env.name) == sandbox.environment.name.as_ref()
+                && Some(env.version) == sandbox.environment.version
+                && !env.injects_secrets
+        });
+        let delivery = if permanently_isolated
+            || withheld_by_pin
+            || local.is_some_and(|m| crate::base::isolation::matches(m, &sandbox))
+        {
+            "withheld"
+        } else {
+            "unverified"
+        };
         if !ctx.out.is_json() {
             ctx.out.text(format_args!(
-                "{member}: {} v{}; variables: {}{}",
+                "{member}: {} v{}; pin variables: {}; member delivery: {delivery}{}",
                 sandbox.environment.name.as_deref().unwrap_or("none"),
                 sandbox
                     .environment
@@ -327,7 +358,7 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
         }
         remember(&pool.store, &pool.project, &sandbox, expected)?;
         rows.push(json!({"member":member,"id":sandbox.id,"environment":sandbox.environment.name,"version":sandbox.environment.version,
-            "names":names,"warning":warning,"action":if matches!(action,EnvAction::Status){Value::Null}else{json!(result)}}));
+            "names":names,"delivery":delivery,"warning":warning,"action":if matches!(action,EnvAction::Status){Value::Null}else{json!(result)}}));
     }
     if selected.is_some() && rows.is_empty() {
         return Err(AppError::new(
@@ -355,7 +386,9 @@ pub(super) fn remember(
             .iter_mut()
             .find(|m| m.id.as_deref() == Some(&sandbox.id))
         {
-            if sandbox.environment.warning(None, None).is_some() {
+            if sandbox.environment.warning(None, None).is_some()
+                && !crate::base::isolation::matches(member, sandbox)
+            {
                 member.extra.insert("had_environment".into(), json!(true));
             }
             member.environment = Some(sandbox.environment.clone());

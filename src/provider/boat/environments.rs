@@ -43,6 +43,7 @@ struct Entry {
     latest_version_number: u64,
     env_contents: Option<String>,
     effective: Option<Effective>,
+    proxy_ai_credentials: Option<bool>,
     pass_secrets: bool,
     safe_for_third_parties: bool,
 }
@@ -51,6 +52,9 @@ struct Entry {
 #[serde(rename_all = "camelCase")]
 struct Effective {
     pass_secrets: bool,
+    pass_github: Option<bool>,
+    pass_sandbox_credentials: Option<bool>,
+    pass_agents_credentials: Option<bool>,
 }
 
 fn metadata(entry: Entry) -> Result<Environment, ProviderError> {
@@ -66,6 +70,15 @@ fn metadata(entry: Entry) -> Result<Environment, ProviderError> {
         id: entry.id,
         name: entry.name,
         version: entry.latest_version_number,
+        isolated_at_creation: entry.latest_version_number == 1
+            && entry.safe_for_third_parties
+            && entry.proxy_ai_credentials == Some(false)
+            && entry.effective.as_ref().is_some_and(|e| {
+                !e.pass_secrets
+                    && e.pass_github == Some(false)
+                    && e.pass_sandbox_credentials == Some(false)
+                    && e.pass_agents_credentials == Some(false)
+            }),
         injects_secrets: entry.pass_secrets
             && !entry.safe_for_third_parties
             && entry.effective.is_none_or(|e| e.pass_secrets),
@@ -158,6 +171,26 @@ pub(super) fn create(http: &Http, name: &str) -> Result<Environment, ProviderErr
         ),
     )?;
     metadata(updated.environment)
+}
+
+pub(super) fn create_builder(http: &Http, name: &str) -> Result<Environment, ProviderError> {
+    let list: List = request(
+        http,
+        Method::Post,
+        "/environments",
+        Some(&json!({"name":name,"safeForThirdParties":true,"proxyAiCredentials":false})),
+    )?;
+    metadata(
+        list.environments
+            .into_iter()
+            .find(|e| e.name == name)
+            .ok_or_else(invalid)?,
+    )
+}
+
+pub(super) fn delete(http: &Http, id: &str) -> Result<(), ProviderError> {
+    let _: Value = request(http, Method::Delete, &format!("/environments/{id}"), None)?;
+    Ok(())
 }
 
 pub(super) fn change(

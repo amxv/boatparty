@@ -291,6 +291,12 @@ pub(super) fn run(
                     .with_hint(format!("delete it with `boatparty rm {}`", member.name)));
                 }
                 SandboxState::Stopped | SandboxState::Stopping if !resumed => {
+                    if member.role == Role::Builder
+                        && (pool.environment.is_some()
+                            || base::isolation::builder_environment(&member).is_some())
+                    {
+                        base::isolation::verify(&member, &sandbox, pool.provider)?;
+                    }
                     if sandbox.data_expired_at.is_some() {
                         return Err(AppError::new(
                             "data_expired",
@@ -417,7 +423,9 @@ pub(super) fn run(
     let member = pool.modify(&member, |member| {
         member.last_used_at = system::now_ms();
         member.environment = Some(sandbox.environment.clone());
-        if sandbox.environment.warning(None, None).is_some() {
+        if sandbox.environment.warning(None, None).is_some()
+            && !base::isolation::matches(member, &sandbox)
+        {
             member
                 .extra
                 .insert("had_environment".into(), serde_json::json!(true));
@@ -512,6 +520,14 @@ fn base_for(pool: &Pool<'_>, role: Role) -> Result<Option<BaseRecord>, AppError>
         );
         return Ok(None);
     }
+    if pool.environment.is_some()
+        && base.as_ref().is_some_and(|b| {
+            b.extra.get("environment_capable") != Some(&serde_json::Value::Bool(true))
+        })
+    {
+        pool.out.note("skipping a base that withholds member secrets. Preserve needed files, then run boatparty base rm and boatparty base build");
+        return Ok(None);
+    }
     Ok(base)
 }
 
@@ -568,6 +584,14 @@ fn create(
             member.name, options.size
         )),
     }
+    let isolated = if member.role == Role::Builder && pool.environment.is_some() {
+        Some(base::isolation::TemporaryEnvironment::create(
+            pool.provider,
+            pool.out,
+        )?)
+    } else {
+        None
+    };
     let record = RefCell::new(member.clone());
     let mut ambiguous = !fresh;
     let mut rate_limited = false;
@@ -592,9 +616,12 @@ fn create(
                 );
             }
             let environment = match member.role {
-                Role::Builder => None,
+                Role::Builder => isolated.as_ref().map(|temp| temp.env.name.clone()),
                 _ => pool.environment.clone(),
             };
+            if let Some(temp) = &isolated {
+                labels.insert(base::isolation::LABEL.into(), temp.env.name.clone());
+            }
             if environment.is_none() {
                 labels.insert(super::LABEL_NO_ENV.into(), "true".into());
             }
@@ -633,7 +660,18 @@ fn create(
     let record = record.into_inner();
     match result {
         Ok(sandbox) => {
-            if fresh && (record.role == Role::Builder || pool.environment.is_none()) {
+            if let Some(temp) = &isolated {
+                // Idempotent replay may return a prior request. The provider label
+                // must also agree before the disk can be used.
+                pool.modify(&record, |m| {
+                    m.extra
+                        .insert("isolated_created_id".into(), serde_json::json!(sandbox.id));
+                    m.extra.insert(
+                        "builder_environment".into(),
+                        serde_json::json!(temp.env.name),
+                    );
+                })?;
+            } else if fresh && (record.role == Role::Builder || pool.environment.is_none()) {
                 pool.modify(&record, |m| {
                     m.extra
                         .insert("no_env_created_id".into(), serde_json::json!(sandbox.id));

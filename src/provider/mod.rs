@@ -46,6 +46,7 @@ pub struct Environment {
     pub version: u64,
     pub names: Option<Vec<String>>,
     pub injects_secrets: bool,
+    pub isolated_at_creation: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -82,6 +83,8 @@ impl EnvironmentPin {
 pub trait Provider {
     fn environments(&self) -> Result<Vec<Environment>, ProviderError>;
     fn create_environment(&self, name: &str) -> Result<Environment, ProviderError>;
+    fn create_builder_environment(&self, name: &str) -> Result<Environment, ProviderError>;
+    fn delete_environment(&self, id: &str) -> Result<(), ProviderError>;
     fn change_secret(&self, id: &str, key: &str, value: Option<&str>)
     -> Result<u64, ProviderError>;
     fn upgrade_environment(&self, id: &str, sandbox: &str) -> Result<(), ProviderError>;

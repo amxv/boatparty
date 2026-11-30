@@ -609,3 +609,19 @@ Before builder isolation was fixed, a configured project sent the named environm
 ### Environment-wide upgrades and a stopped legacy builder (December 2026)
 
 A scratch sandbox created on a named environment reproduced the legacy builder configuration. The environment stored a synthetic variable and file with secret delivery disabled. Both were absent before stopping and saving the sandbox. After enabling secrets-only delivery, `boat env upgrade ENV` reported one stopped sandbox upgraded. On resume, both the variable and the file were present. A separate `noEnv` sandbox remained free of both canaries. Deploying a fresh `noEnv` sandbox from the pre-upgrade saved base also yielded neither canary. These observations distinguish a stopped member's mutable environment pin from a saved snapshot's frozen disk. [Boat environment upgrade API](https://docs.boat.dev/api/reference/environments/upgrade-sandbox-environment)
+
+### Environment delivery through a saved base (December 2026)
+
+Measured with default-size scratch sandboxes. The project environment held one synthetic variable and one synthetic file under the SSH user's home directory. Each probe compared both values inside plain Boat SSH and returned presence indicators. Builders were stopped and saved before creating their children with the same named project environment.
+
+| Creation | Variable | File |
+| --- | --- | --- |
+| Direct project environment (`bx_d9he2cec`) | Present | Present |
+| Explicit no-env builder (`bx_aksyy3qe`) | Absent | Absent |
+| Child of its snapshot (`bx_ypfjdpan`) | Absent | Absent |
+| Builder on a separate empty environment with all pass switches off (`bx_sy8h47ex`) | Absent | Absent |
+| Child of its snapshot (`bx_phey7rgz`) | Present | Present |
+| Builder on a fresh environment marked safe for third parties (`bx_mnysx3gt`) | Absent | Absent |
+| Child of its snapshot (`bx_cnxx26wq`) | Present | Present |
+
+A fresh named environment created with `safeForThirdParties: true` returned version 1, all four effective credential switches false, and `proxyAiCredentials: false`. Deleting that environment while its builder was stopped left the builder pinned to its original name and v1. After resume both canaries remained absent. Explicit sandbox `noEnv` and an isolated named environment therefore produced different delivery behavior in snapshot descendants. All scratch resources were removed.

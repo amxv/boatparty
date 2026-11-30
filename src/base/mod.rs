@@ -16,6 +16,7 @@
 //! is ever wrong, the runner's completeness check answers `needfull` and a
 //! full pack follows: never a wrong checkout.
 
+pub mod isolation;
 pub mod reference;
 pub mod staleness;
 
