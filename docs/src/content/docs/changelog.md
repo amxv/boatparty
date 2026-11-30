@@ -10,9 +10,10 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
-## Unreleased
+## 0.6.2 - 2026-12-01
 
-- `secret set`, `env status` and `doctor` warn when a project environment stores secrets but withholds them from sandboxes, and show the secrets-only repair command. Environment reports flag legacy builders that could receive secrets during a global Boat upgrade.
+- `secret set`, `env status` and `doctor` warn when a project environment stores secrets but withholds them from sandboxes, and show the secrets-only repair command. Environments created by `secret set --create` in 0.4.0 through 0.5.4 have this problem.
+- Environment reports flag legacy builders that could receive secrets during a global boat upgrade, and `env apply` no longer suggests one. After repairing an environment, do not run an unfiltered `boat env upgrade` while a builder from before 0.6.1 is still pinned to it: retire that builder and its base, apply the environment to members one at a time, and rebuild the base.
 
 ## 0.6.1 - 2026-12-01
 
