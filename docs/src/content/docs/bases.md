@@ -34,6 +34,7 @@ flowchart LR
 2. Syncs the **base ref** in the project's history mode. By default that is the repository's default remote branch (`origin/HEAD`, else `origin/main` or `origin/master`), or HEAD if there is no remote. Set `[base] ref` to choose another.
 3. Runs the setup and ensure steps (installing dependencies).
 4. Runs the `[base] warm` command, which builds everything the usual commands build. Each built-in preset has one; for example the `rust` preset runs `cargo build --all-targets` and `cargo test --no-run`.
+   Multiple presets contribute their warm commands in order. Each built-in preset reports when it skips its build. A project-level `warm` replaces all preset warm commands. A successful warm-up with no output produces a note so you can check the expected artifacts.
 5. Settles the checkout, waits until the builder's files are completely stored, and stops it.
 6. Saves it at boat as the snapshot `bp-<project>`.
 
@@ -47,7 +48,11 @@ A member created while the project has a base starts from that snapshot instead 
 - Build outputs are already there, so the first build is incremental.
 - The first sync sends only what changed since the base commit, not the whole project.
 
-Members that already exist are not affected; they keep their own warm state. A base mainly speeds up pool growth, new worktrees, and replacement after [recovery](/docs/reliability#the-recovery-ladder).
+Existing members keep their own disks. Put tools, images and dependencies that every member needs into `[[ensure]]` steps with a presence or version check. Use `[base] warm` for build outputs that new members can reuse.
+
+After a rebuild, `status`, `pool`, `run` and `serve` warn when a member was created blank or from an earlier base, even at the same commit. Older or adopted members without a recorded base can show an unknown origin. To replace one, first save any files you need from its sandbox disk. Run `boatparty rm MEMBER` in the project. The next newly created member starts from the current base. A workspace can also acquire an existing free member, whose base you can check with `boatparty status`.
+
+A rebuild uses the configured cache age and free-space limits. A no-op build keeps recent incremental caches within those limits.
 
 ## Checking how fresh it is
 

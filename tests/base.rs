@@ -24,6 +24,7 @@ struct Box_ {
     role: String,
     state: &'static str,
     deleted: bool,
+    labels: Value,
 }
 
 #[derive(Default)]
@@ -50,7 +51,7 @@ type Shared = Arc<Mutex<World>>;
 fn sandbox_json(id: &str, sandbox: &Box_, hydrated: bool) -> Value {
     json!({
         "id": id, "name": sandbox.name, "state": sandbox.state, "hydrated": hydrated,
-        "labels": {"boatparty.project": "app", "boatparty.role": sandbox.role},
+        "labels": sandbox.labels,
         "type": "default", "archiveAfter": "2026-11-15T12:15:00Z",
     })
 }
@@ -129,6 +130,7 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
                     role,
                     state: "idle",
                     deleted: false,
+                    labels: body["labels"].clone(),
                 };
                 let json = sandbox_json(&id, &sandbox, true);
                 world.sandboxes.insert(id, sandbox);
@@ -327,6 +329,10 @@ fn a_build_runs_its_steps_in_order_and_records_the_base() {
     assert_eq!(report["base"]["ref"], "refs/remotes/origin/main");
     assert_eq!(report["base"]["branch"], "main");
     assert_eq!(report["base"]["mode"], "head");
+    assert!(
+        stderr.contains("[base] warm completed without output"),
+        "{stderr}"
+    );
     assert_eq!(report["builder"]["created"], true);
 
     // The sequence: create the builder (blank, no secrets), run the steps
@@ -382,7 +388,7 @@ fn a_build_runs_its_steps_in_order_and_records_the_base() {
     assert_eq!(fs::read_dir(&out).map(|dir| dir.count()).unwrap_or(0), 0);
 
     // This cache is young enough for the ordinary age policy but the
-    // new warm-up never uses it. Settling must keep it out of the base.
+    // new warm-up never uses it. A no-op rebuild must preserve it.
     let unused = checkout.join("ignored/objects/stale");
     fs::create_dir_all(unused.parent().unwrap()).unwrap();
     fs::write(&unused, "old build cache").unwrap();
@@ -403,7 +409,7 @@ fn a_build_runs_its_steps_in_order_and_records_the_base() {
     assert_eq!(report["builder"]["created"], false);
     assert_eq!(report["builder"]["resumed"], true);
     #[cfg(target_os = "linux")]
-    assert!(!unused.exists());
+    assert!(unused.exists());
     assert_eq!(world.lock().unwrap().created, 1);
 }
 
@@ -522,6 +528,21 @@ fn members_start_from_the_base_with_its_sync_knowledge_and_sync_incrementally() 
     assert_eq!(member["sync"], first["sync"]);
     assert_eq!(member["id"], first["id"]);
 
+    let status = setup
+        .cmd(&boat)
+        .args(["--json", "status"])
+        .output()
+        .unwrap();
+    let rows = json_of(&status.stdout)["members"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(rows.iter().any(|row| {
+        row["base_warning"]
+            .as_str()
+            .is_some_and(|note| note.contains("without a base"))
+    }));
+
     // A new member starts from the base, knowing what the base holds.
     setup.cmd(&boat).args(["rm"]).assert().success();
     let mark = setup.event_lines().len();
@@ -563,6 +584,42 @@ fn members_start_from_the_base_with_its_sync_knowledge_and_sync_incrementally() 
         "the first sync after the base sent {pack} bytes"
     );
     assert_eq!(report["seed_route"], "none");
+
+    let row = |command: &str| {
+        let output = setup.cmd(&boat).args(["--json", command]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let report = json_of(&output.stdout);
+        let project = if command == "pool" {
+            &report["projects"][0]
+        } else {
+            &report
+        };
+        project["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|member| member["role"] == "pool")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row("status")["base_warning"], Value::Null);
+    setup.cmd(&boat).args(["base", "build"]).assert().success();
+    for command in ["status", "pool"] {
+        assert!(
+            row(command)["base_warning"]
+                .as_str()
+                .unwrap()
+                .contains("older base")
+        );
+    }
+    let run = setup
+        .cmd(&boat)
+        .args(["--json", "run", "--", "true"])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("older base"));
+    assert!(String::from_utf8_lossy(&run.stdout).contains("older base"));
 }
 
 #[test]

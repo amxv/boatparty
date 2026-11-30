@@ -20,7 +20,8 @@ run = "go mod download"
 [base]
 # Compile the packages and their tests into the build cache.
 warm = '''
-[ -f go.mod ] || exit 0
+set -e
+[ -f go.mod ] || { echo "boatparty: skipping go base warm-up (no go.mod)" >&2; exit 0; }
 go build ./...
 go test -run '^$' ./... >/dev/null
 '''

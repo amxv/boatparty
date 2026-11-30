@@ -182,6 +182,41 @@ fn steps_merge_by_name_and_keep_their_place() {
 }
 
 #[test]
+fn presets_compose_stack_lists_and_allow_explicit_project_overrides() {
+    let scratch = Scratch::new("stack-lists");
+    scratch.user("one", "[base]\nwarm='exit 0'\nstale_inputs=['one']\n[build]\noutput_dirs=['out']\ncache_dirs=['cache']");
+    scratch.user("two", "[base]\nwarm='exit 3'\nstale_inputs=['one','two']\n[build]\noutput_dirs=['out','dist']\ncache_dirs=['inc']");
+    scratch.user("three", "[base]\nwarm='exit 11'");
+    let presets = ["one", "two", "three"];
+    let resolved = scratch.resolve(&file(&presets, "")).unwrap();
+    let config = resolved.config;
+    assert_eq!(config.build.output_dirs, ["out", "dist"]);
+    assert_eq!(config.build.cache_dirs, ["cache", "inc"]);
+    assert_eq!(config.base.stale_inputs, ["one", "two"]);
+    assert!(matches!(&resolved.origins["base.warm"], Origin::Several(layers) if layers.len() == 3));
+    #[cfg(unix)]
+    {
+        let exit = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(config.base.warm.unwrap())
+            .status()
+            .unwrap();
+        assert_eq!(exit.code(), Some(3));
+    }
+    let config = scratch
+        .resolve(&file(
+            &presets,
+            "[base]\nwarm='custom'\nstale_inputs=[]\n[build]\noutput_dirs=['own']\ncache_dirs=[]",
+        ))
+        .unwrap()
+        .config;
+    assert_eq!(config.base.warm.as_deref(), Some("custom"));
+    assert!(config.base.stale_inputs.is_empty());
+    assert_eq!(config.build.output_dirs, ["own"]);
+    assert!(config.build.cache_dirs.is_empty());
+}
+
+#[test]
 fn a_step_can_be_switched_off_by_name_and_back_on() {
     let scratch = Scratch::new("off");
     let resolved = scratch

@@ -105,6 +105,7 @@ pub fn apply(
         {
             if !pending.bring_up_claimed_by_other() {
                 pending.id = Some(sandbox.id.clone());
+                pending.recovery.base_pin = super::base_pin(sandbox);
                 changes.adopted.push(Named::of(pending));
             }
             continue;
@@ -115,6 +116,7 @@ pub fn apply(
         };
         let mut member = new_member(name, new_key(), None, now);
         member.id = Some(sandbox.id.clone());
+        member.recovery.base_pin = super::base_pin(sandbox);
         member.last_used_at = 0;
         changes.adopted.push(Named::of(&member));
         pool.members.push(member);

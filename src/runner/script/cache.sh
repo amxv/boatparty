@@ -9,13 +9,12 @@ cache_in_use() {
   fi
 }
 
-# After a builder warm-up the optional timestamp additionally discards
-# entries last used before that warm-up. Linux /proc lets rm operate
+# Linux /proc lets rm operate
 # relative to an open directory, even if a checkout path changes.
 trim_caches() {
   (("${#bp_cache_dirs[@]}" && "${#bp_output_dirs[@]}")) || return 0
   [[ -d /proc/self/fd ]] || return 0
-  python3 - "$repo" "$state/cache-use.lock" "$bp_cache_days" "$bp_min_free_gb" "${1:-}" \
+  python3 - "$repo" "$state/cache-use.lock" "$bp_cache_days" "$bp_min_free_gb" \
     "${#bp_output_dirs[@]}" "${bp_output_dirs[@]}" "${bp_cache_dirs[@]}" <<'PY_CACHE'
 import contextlib
 import fcntl
@@ -29,11 +28,9 @@ import sys
 import time
 import uuid
 
-repo, lock_path, days, floor, stamp, count, *patterns = sys.argv[1:]
+repo, lock_path, days, floor, count, *patterns = sys.argv[1:]
 days, floor, count = int(days), int(floor) * 1000**3, int(count)
 cutoff = time.time() - days * 86400 if days else 0
-if stamp and os.path.isfile(stamp):
-    cutoff = max(cutoff, os.stat(stamp).st_mtime)
 if not cutoff and not floor:
     sys.exit(0)
 os.chdir(repo)

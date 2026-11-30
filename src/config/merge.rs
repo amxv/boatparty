@@ -1,5 +1,4 @@
-//! Layering: tables merge by key, steps merge by name, every other value is
-//! replaced whole. Each value's origin is recorded by its dotted path.
+//! Configuration layering and origin tracking by dotted path.
 
 use std::collections::BTreeMap;
 
@@ -146,18 +145,24 @@ fn merge_value(
             }
         }
         other => {
-            // `PATH = "/x/bin:$PATH"` over an earlier PATH extends it.
-            if path.starts_with("run.env.")
-                && let (Value::String(new), Some(Value::String(old))) = (other, target.get(key))
-                && let Some(extended) = extend(new, key, old)
-            {
+            let combined = target.get(key).and_then(|old| {
+                if path.starts_with("run.env.") {
+                    return extend(other.as_str()?, key, old.as_str()?).map(Value::String);
+                }
+                let previous = origins.get(path)?;
+                if matches!(origin, Origin::Preset { .. }) && !matches!(previous, Origin::Default) {
+                    return compose_preset(path, old, other, previous);
+                }
+                None
+            });
+            if let Some(value) = combined {
                 let mut layers = vec![origin.clone()];
                 match origins.get(path) {
                     Some(Origin::Several(earlier)) => layers.extend(earlier.iter().cloned()),
                     Some(earlier) => layers.push(earlier.clone()),
                     None => {}
                 }
-                target.insert(key.to_string(), Value::String(extended));
+                target.insert(key.to_string(), value);
                 origins.insert(path.to_string(), Origin::Several(layers));
                 return;
             }
@@ -195,6 +200,34 @@ fn extend(new: &str, name: &str, old: &str) -> Option<String> {
     }
     out.push_str(rest);
     found.then_some(out)
+}
+
+/// Additive stack settings compose between presets. The project file can
+/// still replace the complete result, including with an empty list.
+fn compose_preset(path: &str, old: &Value, new: &Value, previous: &Origin) -> Option<Value> {
+    match path {
+        "base.warm" => {
+            use crate::transport::ssh::shell_quote;
+            let script = |line: &str| format!("bash -c {} || exit $?", shell_quote(line));
+            let mut combined = match previous {
+                Origin::Several(_) => old.as_str()?.to_string(),
+                _ => script(old.as_str()?),
+            };
+            combined.push('\n');
+            combined.push_str(&script(new.as_str()?));
+            Some(Value::String(combined))
+        }
+        "base.stale_inputs" | "build.output_dirs" | "build.cache_dirs" => {
+            let mut items = old.as_array()?.clone();
+            for item in new.as_array()? {
+                if !items.contains(item) {
+                    items.push(item.clone());
+                }
+            }
+            Some(Value::Array(items))
+        }
+        _ => None,
+    }
 }
 
 /// The origin path of one key of a step: `ensure.<name>.<key>`.

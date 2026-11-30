@@ -62,6 +62,7 @@ struct ProjectView {
     listed: Option<Vec<Sandbox>>,
     provider_error: Option<String>,
     changes: Option<Changes>,
+    current_base: Option<u64>,
     warnings: BTreeMap<String, String>,
 }
 
@@ -87,6 +88,7 @@ fn show(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
             listed: None,
             provider_error: None,
             changes: None,
+            current_base: None,
             warnings: BTreeMap::new(),
         };
         match provider.as_deref() {
@@ -102,11 +104,12 @@ fn show(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
             },
             None => view.provider_error = Some("no API key is stored".to_string()),
         }
-        view.members = store
-            .load()?
-            .project(&view.name)
-            .map(|pool| pool.members.clone())
-            .unwrap_or_default();
+        let state = store.load()?;
+        let project = state.project(&view.name);
+        view.current_base = project
+            .and_then(crate::base::record)
+            .map(|base| base.built_at);
+        view.members = project.map(|pool| pool.members.clone()).unwrap_or_default();
         for member in &view.members {
             let Some(id) = &member.id else {
                 continue;
@@ -203,13 +206,19 @@ fn untracked(view: &ProjectView) -> Vec<&Sandbox> {
         .collect()
 }
 
-fn member_json(member: &Member, state: String, warning: Option<&String>) -> Value {
+fn member_json(
+    member: &Member,
+    state: String,
+    warning: Option<&String>,
+    current_base: Option<u64>,
+) -> Value {
     json!({
         "name": member.name,
         "id": member.id,
         "role": member.role.as_str(),
         "state": state,
         "environment_warning":warning,
+        "base_warning":crate::base::member_warning(member,current_base),
         "affinity": member.affinity,
         "workspace_exists": member.affinity.as_deref().map(workspace_exists),
         "leases": member.live_leases().map(|lease| json!({
@@ -236,7 +245,7 @@ fn project_json(view: &ProjectView) -> Value {
         "max_sandboxes": view.limits.max_sandboxes,
         "steal_after_minutes": view.limits.steal_after_minutes,
         "members": view.members.iter()
-            .map(|member| member_json(member, state_word(member, &states, view.listed.is_some()),view.warnings.get(&member.name)))
+            .map(|member| member_json(member, state_word(member, &states, view.listed.is_some()),view.warnings.get(&member.name),view.current_base))
             .collect::<Vec<_>>(),
         "untracked": untracked(view).iter().map(|sandbox| json!({
             "id": sandbox.id,
@@ -295,6 +304,9 @@ fn render(ctx: &Context, view: &ProjectView, now: u64) {
             state_word(member, &states, view.listed.is_some()),
         );
         if let Some(warning) = view.warnings.get(&member.name) {
+            line.push_str(&format!("  {warning}"));
+        }
+        if let Some(warning) = crate::base::member_warning(member, view.current_base) {
             line.push_str(&format!("  {warning}"));
         }
         if !leases.is_empty() {

@@ -126,6 +126,10 @@ pub struct Member {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Recovery {
+    /// The project base selected for this physical sandbox. Older and
+    /// externally adopted records can have unknown provenance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_pin: Option<BasePin>,
     pub restoring: bool,
     pub force_stopping: bool,
     pub restarted_at: Option<u64>,
@@ -139,6 +143,13 @@ pub struct BringUpFailure {
     pub pid: u32,
     pub started_at: u64,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BasePin {
+    Blank,
+    BuiltAt(u64),
 }
 
 /// Why and when a member was found broken.

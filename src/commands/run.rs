@@ -132,9 +132,19 @@ struct Conn {
     /// How far the member's files are restored, when a provider call said.
     hydration: Option<Hydration>,
     restore_wait: Duration,
+    base_warning: Option<String>,
 }
 
 impl Conn {
+    fn report_base(&mut self, project: Option<&crate::state::ProjectState>, stream: &mut Stream) {
+        let current = project
+            .and_then(crate::base::record)
+            .map(|base| base.built_at);
+        self.base_warning = crate::base::member_warning(&self.member, current);
+        if let Some(warning) = &self.base_warning {
+            stream.note(format_args!("{}: {warning}", self.member.name));
+        }
+    }
     fn id(&self) -> String {
         self.member.id.clone().unwrap_or_default()
     }
@@ -212,23 +222,16 @@ impl Run<'_> {
             info = WorktreeInfo::read(&workspace.root)?;
         }
         self.checkout = Some(checkout);
-        if let Some(current) = store
-            .load()?
-            .project(&name)
-            .and_then(|pool| pool.find(&conn.member.name))
-        {
+        let state = store.load()?;
+        let pool_state = state.project(&name);
+        conn.report_base(pool_state, stream);
+        if let Some(current) = pool_state.and_then(|pool| pool.find(&conn.member.name)) {
             conn.member.sync = current.sync.clone();
         }
         if let Some(pin) = &conn.member.environment {
-            let latest = project.environment().and_then(|expected| {
-                store
-                    .load()
-                    .ok()?
-                    .project(&name)?
-                    .environment_versions
-                    .get(expected)
-                    .copied()
-            });
+            let latest = project
+                .environment()
+                .and_then(|expected| pool_state?.environment_versions.get(expected).copied());
             if let Some(warning) = pin.warning(project.environment(), latest) {
                 stream.note(format_args!(
                     "{}: {warning}; see boatparty env apply",
@@ -582,6 +585,8 @@ impl Run<'_> {
                     next.queued += conn.queued;
                     next.waited += conn.waited;
                     next.recovery = next.recovery.or(conn.recovery);
+                    let state = Store::new(&self.ctx.paths).load()?;
+                    next.report_base(state.project(name), stream);
                     *conn = next;
                     conn.warm = warm;
                     retried = true;
@@ -707,6 +712,7 @@ impl Run<'_> {
                 "waited_seconds": self.record["waited_seconds"],
                 "recovery": conn.recovery,
                 "warm": conn.warm,
+                "base_warning": conn.base_warning,
                 "restore_wait_seconds": self.record["restore_wait_seconds"],
                 "started_member": conn.started_member,
                 "retried": ran.retried,
@@ -900,6 +906,7 @@ fn connect(
             warm: true,
             started_member: false,
             hydration: None,
+            base_warning: None,
             restore_wait: Duration::ZERO,
         });
     }
@@ -927,6 +934,7 @@ fn bring_up(ctx: &Context, line: &str, kind: LeaseKind) -> Result<Conn, AppError
         warm: false,
         started_member: up.created || up.resumed,
         hydration: Some(up.sandbox.hydration),
+        base_warning: None,
         restore_wait: up.restore_wait,
     })
 }

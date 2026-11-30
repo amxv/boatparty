@@ -99,6 +99,12 @@ printf '%s\n' "$TOKEN" | boatparty pipe -- sh -c 'cat > ~/.app-token'
   sandboxes start warm. `boatparty base status` says how stale it is. Set
   `[base] auto_refresh = true` to refresh a stale base in the background
   when a new sandbox starts from it. Refreshes use the normal start ledger.
+  Presets warm each stack in order. A project `[base] warm` replaces the
+  combined warm-up. Settling retains caches within the configured age and
+  disk limits. Put dependencies required on existing members in `[[ensure]]`.
+  Status, pool, run and serve identify members behind the current base.
+  When recreation is requested, preserve sandbox-only files, remove the old
+  member with `boatparty rm MEMBER`, then start a new member from the base.
 
 A cold `run` reports restore progress before starting the command. When another
 client is bringing up the member, its PID and step appear in the wait message.

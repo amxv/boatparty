@@ -181,7 +181,7 @@ An ensure step runs when its key changed since it last succeeded, or when its `c
 | `cache_max_age_days` | integer | `3` | After a run, remove cache entries untouched for this many days. `0` disables age-based removal |
 | `min_free_gb` | integer | `25` | After a run, also remove the least recently used cache entries until the disk has this many decimal GB free. `0` disables it |
 
-Cache cleanup looks at matching cache directories up to four levels under each output directory. During a base build, settling also removes entries untouched since the warm-up began.
+Cache cleanup looks at matching cache directories up to four levels under each output directory. The same age and free-space settings apply after the builder’s warm-up. Settling preserves the remaining entries, including incremental caches that an up-to-date build did not touch.
 
 ## [base]
 
@@ -222,7 +222,9 @@ The effective configuration is built from layers, applied in order:
 2. each preset in `[project] presets`, in the listed order;
 3. `boatparty.toml` itself, which wins.
 
-Tables merge key by key. Other values, lists included, are replaced whole by a later layer. Two exceptions: a `[run.env]` value that names its own variable extends the earlier value, and steps merge by `name` (a later step with a known name replaces only the keys it sets, a new name is appended, and `enabled = false` switches a step off).
+Tables merge key by key. Most other values are replaced whole by a later layer. A `[run.env]` value that names its own variable extends the earlier value, and steps merge by `name` (a later step with a known name replaces only the keys it sets, a new name is appended, and `enabled = false` switches a step off).
+
+Across presets, `base.warm` commands run in the listed order in separate shells. A successful early exit skips only that preset. A nonzero exit from any preset’s warm-up stops the build. The `base.stale_inputs`, `build.output_dirs` and `build.cache_dirs` lists keep entries from each preset in order, with shared entries included once. Setting any of these fields in the project file replaces the combined value for that field.
 
 ## Checking and inspecting the file
 

@@ -175,4 +175,6 @@ Steps from all layers merge **by name**:
 2. each preset, in the order `[project] presets` lists them;
 3. `boatparty.toml`.
 
-Tables merge key by key; other values, lists included, are replaced by later layers. A `[run.env]` value that names its own variable (`PATH = "/x/bin:$PATH"`) extends the earlier value instead of replacing it. Nothing is detected at run time: `boatparty init` detects your stacks once and writes an explicit presets list.
+Across presets, `base.warm` commands run in the listed order in separate shells. A successful early exit skips only that preset. A nonzero exit from any preset’s warm-up stops the build. The `base.stale_inputs`, `build.output_dirs` and `build.cache_dirs` lists keep entries from each preset in order, with shared entries included once. Setting any of these fields in the project file replaces the combined value for that field.
+
+Tables merge key by key. Other scalar settings, such as `run.script`, use the last value provided. A `[run.env]` value that names its own variable (`PATH = "/x/bin:$PATH"`) extends the earlier value instead of replacing it. Nothing is detected at run time: `boatparty init` detects your stacks once and writes an explicit presets list.

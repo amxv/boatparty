@@ -275,10 +275,17 @@ fn sequence(
         )
         .with_hint("its output is above; fix it and run `boatparty base build` again"));
     }
+    if project.config().base.warm.is_none() {
+        ctx.out
+            .note("no [base] warm configured; saving the setup and ensure results");
+    } else if !log.warm_output {
+        ctx.out
+            .note("[base] warm completed without output; verify it builds the expected artifacts");
+    }
     phases.lap("warm");
 
     // 4. Settle.
-    settle(&host, name, spec.hash(), &outcome.nonce)?;
+    settle(&host, name, spec.hash())?;
     let settled = Instant::now();
     phases.lap("settle");
 
@@ -344,19 +351,24 @@ fn sequence(
 /// the result.
 #[derive(Default)]
 struct BuildLog {
+    started: bool,
+    warm_output: bool,
     failed_step: Option<String>,
 }
 
 impl Sink for BuildLog {
     fn stdout(&mut self, bytes: &[u8]) {
+        self.warm_output |= self.started && bytes.iter().any(|b| !b.is_ascii_whitespace());
         let _ = std::io::stderr().lock().write_all(bytes);
     }
 
     fn stderr(&mut self, bytes: &[u8]) {
+        self.warm_output |= self.started && bytes.iter().any(|b| !b.is_ascii_whitespace());
         let _ = std::io::stderr().lock().write_all(bytes);
     }
 
     fn event(&mut self, name: &str) {
+        self.started |= name == "started";
         if let Some(step) = name.strip_prefix("failed-step ") {
             self.failed_step = Some(step.to_string());
         }
@@ -368,8 +380,8 @@ impl Sink for BuildLog {
 }
 
 /// The runner's `settle`, installing the runner first when it is missing.
-fn settle(host: &SshRunner, project: &str, spec: &str, nonce: &str) -> Result<(), AppError> {
-    let args: Vec<String> = ["settle", project, spec, nonce].map(String::from).to_vec();
+fn settle(host: &SshRunner, project: &str, spec: &str) -> Result<(), AppError> {
+    let args: Vec<String> = ["settle", project, spec].map(String::from).to_vec();
     let mut installed = false;
     loop {
         let output = host

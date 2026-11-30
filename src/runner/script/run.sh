@@ -115,7 +115,6 @@ mode_run() {
   if [[ "$serve_mode" == 1 ]]; then reap_servers "$ready_port"; fi
   prune_serve_markers
   cache_in_use
-  if (("${#bp_cache_dirs[@]}")); then touch "$state/out/$nonce.warm"; fi
   if [[ "$mode" != supervise ]]; then receive "$1" "$2" "$3" "$4" "$5" "$6" "$7"; fi
   cd "$repo"
   apply_identity
@@ -236,9 +235,6 @@ mode_kill() {
 mode_settle() {
   load_spec "${1:--}"
   lock_checkout
-  if [[ "${2:-}" =~ ^[a-f0-9]+$ ]]; then
-    trim_caches "$state/out/$2.warm" || echo "boatparty: builder cache pruning failed" >&2
-  fi
   rm -f "$state/floor/$project.stamp"
   floor_mtimes || echo "boatparty: flooring build output mtimes failed" >&2
   save_dir_mtimes || echo "boatparty: recording directory mtimes failed" >&2

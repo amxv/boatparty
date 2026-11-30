@@ -53,7 +53,8 @@ cache_dirs = ["incremental"]
 # Build everything the usual commands build, so a new sandbox made from the
 # base compiles only what changed since.
 warm = '''
-[ -f Cargo.toml ] || exit 0
+set -e
+[ -f Cargo.toml ] || { echo "boatparty: skipping rust base warm-up (no Cargo.toml)" >&2; exit 0; }
 locked=
 if [ -f Cargo.lock ]; then locked=--locked; fi
 cargo build $locked --all-targets

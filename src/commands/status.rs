@@ -20,9 +20,12 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
     let pool = wctx.pool(ctx);
     let project = pool.project.clone();
     let workspace = wctx.workspace.key();
-    let members = pool
-        .store
-        .load()?
+    let state = pool.store.load()?;
+    let current_base = state
+        .project(&project)
+        .and_then(crate::base::record)
+        .map(|base| base.built_at);
+    let members = state
         .project(&project)
         .map(|pool| pool.members.clone())
         .unwrap_or_default();
@@ -78,6 +81,7 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
                 .iter()
                 .map(|(member, sandbox, warning)| {
                     let mut row = member_json(&ctx.paths, member, sandbox.as_ref(), &workspace);
+                    row["base_warning"] = json!(crate::base::member_warning(member, current_base));
                     row["environment_warning"] = json!(warning);
                     row
                 })
@@ -123,6 +127,9 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
             line.push_str(&format!(" for {affinity}"));
         }
         if let Some(warning) = warning {
+            line.push_str(&format!("  {warning}"));
+        }
+        if let Some(warning) = crate::base::member_warning(member, current_base) {
             line.push_str(&format!("  {warning}"));
         }
         ctx.out.text(line.trim_end());

@@ -593,3 +593,9 @@ On the same project a token-gated expose URL answered a callback POST with a red
 On macOS with OpenSSH 10.2p1 and boatparty 0.5.2, an open TCP connection through `serve --forward auto:3000` kept the local SSH listener alive for over 12 seconds after SIGKILL. The sandbox HTTP server had stopped listening and `boatparty url 3000` exited 1, but a new serve on the same local port failed with `port_in_use`. Closing the open socket released the listener within 0.3 seconds. Standalone `forward` showed the same behavior.
 
 With dedicated SSH supervision, both commands released their listeners after SIGKILL, SIGINT and SIGTERM. A replacement started on the same fixed port while the original TCP client was still open in all six cases. The shared SSH master kept the same PID throughout.
+
+## Base rebuild on a Rust and Bun project (2026-11-30)
+
+On a default machine, the first build compiled a scratch Cargo binary and ran a Bun script that wrote an ignored marker. After changing only the Bun script, the same builder resumed. Both Cargo profiles finished in 0.00 s, and the Bun script wrote the second marker. Each snapshot produced a member with two rustc incremental `dep-graph.bin` files.
+
+The original member kept the first marker after the second save. Status, pool and run reported its older base. A newly created replacement held the second marker and reported no base warning. Both members, the builder and the named snapshot were deleted after the check.

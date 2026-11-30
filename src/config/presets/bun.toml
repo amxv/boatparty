@@ -60,7 +60,13 @@ run = "if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfil
 
 [base]
 warm = '''
-[ -f package.json ] || exit 0
-if node -e 'process.exit(require("./package.json").scripts?.build ? 0 : 1)'; then bun run build; fi
+set -e
+build=false
+if [ -f package.json ]; then build=$(node -p 'Boolean(require("./package.json").scripts?.build)'); fi
+if [ "$build" = true ]; then
+  bun run build
+else
+  echo "boatparty: skipping bun base warm-up (no package build script)" >&2
+fi
 '''
 stale_inputs = ["bun.lock", "bun.lockb", "package.json"]

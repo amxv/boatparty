@@ -233,6 +233,7 @@ pub(super) fn run(
                 let id = sandbox.id.clone();
                 member = pool.modify(&record, |member| {
                     member.id = Some(id);
+                    member.recovery.base_pin = super::base_pin(&sandbox);
                     member.recovery.restoring = true;
                     // The base's repository is this sandbox's: the first
                     // sync sends only what changed since the base commit.
@@ -531,8 +532,8 @@ fn create(
                 "found {} ({}) from an earlier interrupted create",
                 member.name, found.id
             ));
-            // It may predate the base; a wrong guess costs one full pack.
-            return Ok((found, member.clone(), base));
+            // Its label records the original request, which may predate this base.
+            return Ok((found, member.clone(), None));
         }
     }
     match &base {
@@ -560,11 +561,19 @@ fn create(
                 *record.borrow_mut() = renewed;
                 rate_limited = false;
             }
+            let mut labels = member_labels(&pool.project, member.role);
+            if member.role != Role::Builder {
+                labels.insert(
+                    super::LABEL_BASE.into(),
+                    base.as_ref()
+                        .map_or_else(|| "blank".to_string(), |base| base.built_at.to_string()),
+                );
+            }
             let request = CreateSandbox {
                 name: member.name.clone(),
                 size: options.size,
                 ttl_seconds: options.ttl_seconds,
-                labels: member_labels(&pool.project, member.role),
+                labels,
                 no_env: pool.environment.is_none(),
                 environment: pool.environment.clone(),
                 idempotency_key: record.borrow().create_key.clone(),

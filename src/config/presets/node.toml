@@ -26,5 +26,14 @@ test -d node_modules && perl -e '
 run = "if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi"
 
 [base]
-warm = "[ -f package.json ] || exit 0; npm run build --if-present"
+warm = '''
+set -e
+build=false
+if [ -f package.json ]; then build=$(node -p 'Boolean(require("./package.json").scripts?.build)'); fi
+if [ "$build" = true ]; then
+  npm run build
+else
+  echo "boatparty: skipping node base warm-up (no package build script)" >&2
+fi
+'''
 stale_inputs = ["package-lock.json", "npm-shrinkwrap.json"]

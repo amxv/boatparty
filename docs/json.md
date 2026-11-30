@@ -182,6 +182,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
           "name": "bp-app-1",
           "id": "bx_23456789",
           "environment_warning": "env: ci v2 (expected ci v3)",
+          "base_warning": null,
       "role": "pool",
           "state": "running",
           "affinity": "/Users/me/code/app",
@@ -287,7 +288,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
 
 ### Secrets and environment pins
 
-Names only. For older pins, boatparty uses locally observed names for the last 32 versions of that environment. A null names field means names are unavailable for that pin. Apply reports current, upgraded or recreate per member. Status and pool members have a nullable `environment_warning`. When the project has no configured environment, `env status` reports top-level `environment` and `version` as null. A member on the provider default retains its reported `environment` (`"base"`) and `version` (`1`), with `warning: null`. `env apply` reports `current` for that member.
+Names only. For older pins, boatparty uses locally observed names for the last 32 versions of that environment. A null names field means names are unavailable for that pin. Apply reports current, upgraded or recreate per member. Run and serve result frames and status and pool member rows include a nullable `base_warning` describing an older, blank or unknown base when a current local base exists. Status and pool members have a nullable `environment_warning`. When the project has no configured environment, `env status` reports top-level `environment` and `version` as null. A member on the provider default retains its reported `environment` (`"base"`) and `version` (`1`), with `warning: null`. `env apply` reports `current` for that member.
 
 #### secret set
 
@@ -341,6 +342,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
       "name": "bp-app-1",
       "id": "bx_23456789",
       "environment_warning": "env: ci v2 (expected ci v3)",
+      "base_warning": null,
       "role": "pool",
       "state": "running",
       "hydration": "complete",
@@ -472,6 +474,7 @@ Frames, then this result. `queued_seconds` measures time waiting for a start bud
   "prep_seconds": 0.8,
   "restore_wait_seconds": 0.0,
   "warm": true,
+  "base_warning": null,
   "started_member": false,
   "retried": false,
   "reattached": false,
@@ -518,6 +521,7 @@ Frames, then the `run` result with `kind` `serve` and the server's settings. The
   "prep_seconds": 1.4,
   "restore_wait_seconds": 0.5,
   "warm": false,
+  "base_warning": null,
   "started_member": false,
   "retried": false,
   "pack_bytes": 0,

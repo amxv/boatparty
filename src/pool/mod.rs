@@ -49,6 +49,16 @@ const RUNNING_RECHECK: Duration = Duration::from_secs(10);
 pub const LABEL_PROJECT: &str = "boatparty.project";
 pub const LABEL_ROLE: &str = "boatparty.role";
 
+pub const LABEL_BASE: &str = "boatparty.base-built-at";
+
+pub(crate) fn base_pin(sandbox: &crate::provider::Sandbox) -> Option<crate::state::BasePin> {
+    use crate::state::BasePin;
+    match sandbox.labels.get(LABEL_BASE)?.as_str() {
+        "blank" => Some(BasePin::Blank),
+        time => time.parse().ok().map(BasePin::BuiltAt),
+    }
+}
+
 /// The labels every pool member carries at the provider.
 pub fn member_labels(project: &str, role: Role) -> BTreeMap<String, String> {
     BTreeMap::from([

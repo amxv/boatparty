@@ -41,5 +41,5 @@ fi
 [base]
 # Dependency installation (the ensure step above) is the warm-up; byte
 # compiling the project's own modules saves the first import a little more.
-warm = "[ -f uv.lock ] || [ -f requirements.txt ] || [ -f requirements-dev.txt ] || [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ] || exit 0; python3 -m compileall -q -x '/[.]venv/' . >/dev/null"
+warm = "[ -f uv.lock ] || [ -f requirements.txt ] || [ -f requirements-dev.txt ] || [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ] || { echo \"boatparty: skipping python base warm-up (no Python manifest)\" >&2; exit 0; }; python3 -m compileall -q -x '/[.]venv/' . >/dev/null"
 stale_inputs = ["uv.lock", "requirements.txt", "requirements-dev.txt", "pyproject.toml"]

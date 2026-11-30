@@ -31,5 +31,14 @@ test -d node_modules && perl -e '
 run = "if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi"
 
 [base]
-warm = "[ -f package.json ] || [ -f pnpm-workspace.yaml ] || exit 0; pnpm run --if-present build"
+warm = '''
+set -e
+build=false
+if [ -f package.json ]; then build=$(node -p 'Boolean(require("./package.json").scripts?.build)'); fi
+if [ "$build" = true ]; then
+  pnpm run build
+else
+  echo "boatparty: skipping pnpm base warm-up (no package build script)" >&2
+fi
+'''
 stale_inputs = ["pnpm-lock.yaml", "pnpm-workspace.yaml"]

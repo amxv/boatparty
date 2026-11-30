@@ -376,3 +376,17 @@ fn copy_back_off_leaves_the_local_tree_alone() {
         "one\n"
     );
 }
+
+#[test]
+fn rust_and_bun_both_contribute_to_the_base() {
+    let project = boatparty::project::ProjectConfig::parse(
+        "version=1\n[project]\nname='app'\npresets=['rust','bun']",
+        Path::new("boatparty.toml"),
+    )
+    .unwrap();
+    let base = &project.config().base;
+    let warm = base.warm.as_deref().unwrap();
+    assert!(warm.contains("cargo build") && warm.contains("bun run build"));
+    assert!(base.stale_inputs.contains(&"Cargo.lock".into()));
+    assert!(base.stale_inputs.contains(&"bun.lock".into()));
+}

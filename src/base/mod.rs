@@ -88,6 +88,28 @@ impl BaseRecord {
     }
 }
 
+/// Compare the member's creation provenance with the current local base.
+pub fn member_warning(member: &crate::state::Member, current: Option<u64>) -> Option<String> {
+    use crate::state::{BasePin, Role};
+    let current = current?;
+    if member.id.is_none() || member.role == Role::Builder {
+        return None;
+    }
+    let reason = match member.recovery.base_pin {
+        Some(BasePin::BuiltAt(time)) if time >= current => return None,
+        Some(BasePin::BuiltAt(_)) => "member uses an older base",
+        Some(BasePin::Blank) => "member was created without a base",
+        None if member.created_at > 0 && member.created_at < current => {
+            "member predates the current base"
+        }
+        None => "member's base is unknown",
+    };
+    Some(format!(
+        "{reason}. To recreate from the current base, preserve any sandbox-only files and remove {} with 'boatparty rm {}'",
+        member.name, member.name
+    ))
+}
+
 /// The project's base record, if one is recorded and readable. A record
 /// this binary cannot read counts as no base (and is left as it is).
 pub fn record(project: &ProjectState) -> Option<BaseRecord> {
@@ -101,6 +123,36 @@ pub fn record(project: &ProjectState) -> Option<BaseRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_drift_handles_missing_provenance_and_role() {
+        use crate::state::{BasePin, Role};
+        let mut member = crate::pool::new_member("member".into(), "key".into(), None, 10);
+        assert_eq!(member_warning(&member, Some(20)), None);
+        member.id = Some("id".into());
+        assert_eq!(member_warning(&member, None), None);
+        assert!(
+            member_warning(&member, Some(20))
+                .unwrap()
+                .contains("predates")
+        );
+        assert!(
+            member_warning(&member, Some(5))
+                .unwrap()
+                .contains("unknown")
+        );
+        member.recovery.base_pin = Some(BasePin::BuiltAt(15));
+        assert_eq!(member_warning(&member, Some(15)), None);
+        assert_eq!(member_warning(&member, Some(10)), None);
+        member.role = Role::Gate;
+        assert!(
+            member_warning(&member, Some(20))
+                .unwrap()
+                .contains("older base")
+        );
+        member.role = Role::Builder;
+        assert_eq!(member_warning(&member, Some(20)), None);
+    }
 
     #[test]
     fn the_record_round_trips_with_the_fixed_fields_and_unknown_ones() {

@@ -10,6 +10,12 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
+## Unreleased
+
+- Layered presets now warm every configured stack and combine their stale inputs, output directories and cache directories. Built-in warm-ups explain skipped builds.
+- A base rebuild keeps recent incremental caches when the build has nothing to recompile. Configured age and free-space limits still apply.
+- Status, pool, run and serve report members that predate the current base, including rebuilds at the same commit. Their JSON output includes `base_warning`.
+
 ## 0.5.3 - 2026-11-27
 
 - Killing `serve` or `forward` releases its local ports even when a browser or another TCP client still has a forwarded connection open. You can restart on the same fixed port.

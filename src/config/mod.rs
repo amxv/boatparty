@@ -2,8 +2,8 @@
 //!
 //! Layers, applied in order: boatparty's defaults, then each preset named in
 //! `[project] presets` (in the listed order), then the project file itself,
-//! which wins. Tables merge by key and every other value is replaced whole
-//! (a list from a later layer replaces the earlier list), except that a
+//! which wins. Presets compose warm commands and the lists of stale
+//! inputs, output and cache directories. Tables merge by key. A
 //! `[run.env]` value naming its own variable (`PATH = "/x/bin:$PATH"`)
 //! extends the earlier value. `[[setup]]` and
 //! `[[ensure]]` steps merge by `name`: a later step with a known name
@@ -71,7 +71,7 @@ restore left a file in them unreadable), cache_max_age_days (3), min_free_gb (25
   [commands]  NAME = \"shell line\": `boatparty run NAME [args...]`
 
 A preset has the same shape without [project]. Layers apply in order: defaults, each preset, \
-boatparty.toml. Tables merge by key; other values (lists too) are replaced. Steps merge by name: \
+boatparty.toml. Tables merge by key. Presets compose base.warm, base.stale_inputs, build.output_dirs and build.cache_dirs. Steps merge by name: \
 a later step with a known name replaces only the keys it sets, a new name is appended, and \
 `enabled = false` switches a step off. The runner applies [run], the steps and [build] on the \
 sandbox; [base] is stored for `base build`.";
@@ -87,8 +87,7 @@ pub enum Origin {
     },
     /// The project's `boatparty.toml`.
     File,
-    /// A `[run.env]` value that extends its own earlier value (`$PATH` in
-    /// `PATH`): the latest layer first.
+    /// Contributors to a composed value, latest layer first.
     Several(Vec<Origin>),
 }
 
