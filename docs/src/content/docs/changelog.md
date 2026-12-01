@@ -10,6 +10,10 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
+## Unreleased
+
+- Commands from one worktree can share a borrowed member until its last live lease ends. `sync`, `pipe`, `fetch`, `forward`, `expose`, `desktop` and `service` now accept `--member NAME` alongside `run`, `serve` and `shell`.
+
 ## 0.7.1 - 2026-12-01
 
 - When your checkout differs from the base ref, `base status` identifies the checkout, saved base commit and ref used for staleness checks. The stale-base notice in `status` and `init` includes the same context.

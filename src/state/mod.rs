@@ -307,6 +307,14 @@ impl State {
 }
 
 impl ProjectState {
+    /// Resolve a working command's target, excluding dedicated members.
+    pub fn working_member(&self, workspace: &str, selected: Option<&str>) -> Option<&Member> {
+        match selected {
+            Some(key) => self.find(key).filter(|member| member.role == Role::Pool),
+            None => self.affinity_member(workspace),
+        }
+    }
+
     /// The pool member whose affinity is this workspace.
     pub fn affinity_member(&self, workspace: &str) -> Option<&Member> {
         self.members.iter().find(|member| {

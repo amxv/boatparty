@@ -51,8 +51,11 @@ pub fn run(ctx: &Context, args: &ServeArgs) -> Result<u8, AppError> {
     let key = workspace.key();
     if let Some(member) = state
         .project(project.name())
-        .and_then(|pool| pool.affinity_member(&key))
+        .and_then(|pool| pool.working_member(&key, args.member.as_deref()))
     {
+        if args.member.is_some() {
+            crate::pool::check_owner(member, &key)?;
+        }
         let ports = forwards
             .iter()
             .map(|f| f.target)

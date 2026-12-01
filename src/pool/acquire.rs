@@ -6,7 +6,7 @@
 //! after every write:
 //! - a member has at most one affinity;
 //! - a workspace has at most one affinity member;
-//! - every live lease on a member comes from its affinity workspace;
+//! - live pool leases share one workspace, including on an unassigned spare;
 //! - affinity changes only while the member has no live lease.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -324,18 +324,9 @@ pub(super) fn selected(
                 format!("no pool member {key} in {}", req.project),
             )
         })?;
-    if let Some(owner) = &member.affinity
-        && owner != req.workspace
-    {
-        return Err(AppError::new(
-            "member_in_use",
-            format!("{} belongs to workspace {owner}", member.name),
-        ));
-    }
-    if member.bring_up_claimed_by_other() || member.live_leases().any(|l| l.pid != req.pid) {
-        return Err(in_use(member, "use"));
-    }
-    if !running_of(member, facts).active()
+    check_owner(member, req.workspace)?;
+    if !member.bring_up_claimed_by_other()
+        && !running_of(member, facts).active()
         && req.max_running.any()
         && ((req.max_running.project.is_some() && running.project.is_none())
             || (req.max_running.account.is_some() && running.account.is_none())
@@ -364,6 +355,37 @@ pub(super) fn selected(
         member: Box::new(member.clone()),
         how: How::Affinity,
     })
+}
+
+/// A spare's live leases establish temporary ownership. Older leases may
+/// omit the workspace; only a recorded affinity can identify their owner.
+pub(crate) fn check_owner(member: &Member, workspace: &str) -> Result<(), AppError> {
+    if let Some(owner) = &member.affinity
+        && owner != workspace
+    {
+        return Err(AppError::new(
+            "member_in_use",
+            format!("{} belongs to workspace {owner}", member.name),
+        ));
+    }
+    let affinity = member.affinity.as_deref();
+    let mut claim_owned = affinity == Some(workspace);
+    for lease in member.live_leases() {
+        if lease.workspace.as_deref().or(affinity) != Some(workspace) {
+            return Err(in_use(member, "use"));
+        }
+        if member
+            .bringing_up
+            .as_ref()
+            .is_some_and(|claim| claim.pid == lease.pid)
+        {
+            claim_owned = true;
+        }
+    }
+    if !claim_owned && member.bring_up_claimed_by_other() {
+        return Err(in_use(member, "use"));
+    }
+    Ok(())
 }
 
 fn in_use(member: &Member, action: &str) -> AppError {
@@ -518,11 +540,16 @@ pub fn check_invariants(pool: &ProjectState, max_sandboxes: Option<usize>) -> Re
                 member.name
             ));
         }
+        let mut owner = member.affinity.as_ref();
         for lease in member.live_leases() {
-            if lease.workspace.is_some() && lease.workspace != member.affinity {
+            if let Some(workspace) = &lease.workspace
+                && owner
+                    .replace(workspace)
+                    .is_some_and(|prior| prior != workspace)
+            {
                 return Err(format!(
-                    "{} has a live lease from {:?} but belongs to {:?}",
-                    member.name, lease.workspace, member.affinity
+                    "{} has a live lease from a different workspace ({workspace})",
+                    member.name
                 ));
             }
         }
@@ -776,6 +803,58 @@ mod tests {
         assert_eq!(error.code(), "member_in_use");
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn selected_member_is_shared_until_the_last_live_holder_leaves() {
+        let (store, dir) = scratch("selected");
+        let mut first = sleeper();
+        let mut second = sleeper();
+        let lease = LeaseRequest::new(LeaseKind::Session, "session");
+        store
+            .update(|state| {
+                *state = state_with(vec![member("spare", None), member("own", Some("/w"))]);
+                Ok(())
+            })
+            .unwrap();
+        let take = |workspace, pid| {
+            store.update(|state| {
+                selected(
+                    state,
+                    &request(workspace, Some(&lease), pid, "unused", 2, 0),
+                    &Facts::local(&BTreeMap::new(), &|_| true),
+                    "spare",
+                )
+            })
+        };
+        take("/w", first.id()).unwrap();
+        store
+            .update(|state| {
+                state.project_mut("app").members[0].bringing_up =
+                    Some(crate::state::BringingUp::new(first.id(), system::now_ms()));
+                Ok(())
+            })
+            .unwrap();
+        let shared = take("/w", second.id());
+        let refused = take("/v", std::process::id()).unwrap_err();
+        let remaining =
+            crate::pool::lease::release(&store, "app", "bx_spare", first.id(), |_| {}).unwrap();
+        first.kill().unwrap();
+        first.wait().unwrap();
+        let still_refused = take("/v", std::process::id());
+        second.kill().unwrap();
+        second.wait().unwrap();
+        shared.unwrap();
+        assert_eq!(refused.code(), "member_in_use");
+        assert_eq!(remaining, 1);
+        assert_eq!(still_refused.unwrap_err().code(), "member_in_use");
+        take("/v", std::process::id()).unwrap();
+        let state = store.load().unwrap();
+        let pool = &state.projects["app"];
+        assert!(pool.find("spare").unwrap().affinity.is_none());
+        assert_eq!(pool.affinity_member("/w").unwrap().name, "own");
+        check_invariants(pool, None).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

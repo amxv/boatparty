@@ -109,17 +109,19 @@ fn dispatch(cli: Cli, out: Output) -> Result<u8, AppError> {
             commands::jobs::worker(&ctx, &project, &job, &line)
         }
         Command::Run(args) => commands::run::run(&ctx, &args),
-        Command::Service { action, name } => {
-            commands::services::run(&ctx, &action, name.as_deref())
-        }
+        Command::Service {
+            action,
+            name,
+            member,
+        } => commands::services::run(&ctx, member.as_deref(), &action, name.as_deref()),
         Command::Serve(args) => commands::serve::run(&ctx, &args),
         Command::Shell(args) => commands::shell::run(&ctx, &args),
         Command::Url { remote_port } => commands::url::run(&ctx, remote_port),
-        Command::Sync => commands::sync::run(&ctx),
+        Command::Sync { member } => commands::sync::run(&ctx, member.as_deref()),
         Command::Pipe(args) => commands::pipe::run(&ctx, &args),
         Command::Fetch(args) => commands::fetch::run(&ctx, &args),
         Command::Forward(args) => commands::forward::run(&ctx, &args),
-        Command::Desktop { open } => commands::desktop::run(&ctx, open),
+        Command::Desktop { open, member } => commands::desktop::run(&ctx, member.as_deref(), open),
         Command::Expose(args) => commands::expose::run(&ctx, &args),
         Command::Secret { action, create } => commands::env::secret(&ctx, &action, create),
         Command::Env { action } => commands::env::run(&ctx, &action),

@@ -16,7 +16,7 @@ use crate::provider::HostPort;
 
 pub fn run(ctx: &Context, args: &ExposeArgs) -> Result<u8, AppError> {
     if args.hide {
-        return hide(ctx, args.port);
+        return hide(ctx, args);
     }
     let request = HostPort {
         port: args.port,
@@ -25,7 +25,7 @@ pub fn run(ctx: &Context, args: &ExposeArgs) -> Result<u8, AppError> {
         title: args.title.clone(),
     };
     let label = format!("expose {}", args.port);
-    let ended = with_session(ctx, &label, |held| {
+    let ended = with_session(ctx, args.member.as_deref(), &label, |held| {
         let id = held
             .member
             .id
@@ -82,9 +82,10 @@ pub fn run(ctx: &Context, args: &ExposeArgs) -> Result<u8, AppError> {
 
 /// `expose --hide`: the sandbox's own `host hide <port>` (the provider has
 /// no API for it), over SSH like `shell`.
-fn hide(ctx: &Context, port: u16) -> Result<u8, AppError> {
+fn hide(ctx: &Context, args: &ExposeArgs) -> Result<u8, AppError> {
+    let port = args.port;
     let label = format!("expose --hide {port}");
-    let ended = with_session(ctx, &label, |held| {
+    let ended = with_session(ctx, args.member.as_deref(), &label, |held| {
         let (code, stderr) = held.target.run_quiet(&format!("host hide {port}"))?;
         if code != 0 {
             return Err(AppError::new(

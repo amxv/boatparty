@@ -60,7 +60,11 @@ pub enum Command {
                       not modified. Large packs go through a signed upload URL when the provider \
                       offers one. Sync waits for active runs and can update a running serve."
     )]
-    Sync,
+    Sync {
+        /// Use this pool member for this invocation. Refused if another workspace holds it.
+        #[arg(long)]
+        member: Option<String>,
+    },
     /// Sync, run one command in the sandbox's checkout, stream its output, and
     /// apply its file changes back; exits with the command's status.
     Run(RunArgs),
@@ -90,6 +94,9 @@ pub enum Command {
     Serve(ServeArgs),
     /// Manage detached helpers in the member checkout.
     Service {
+        /// Use this pool member for this invocation. Refused if another workspace holds it.
+        #[arg(long)]
+        member: Option<String>,
         #[arg(value_parser = ["up", "down", "status"])]
         action: String,
         name: Option<String>,
@@ -118,6 +125,9 @@ pub enum Command {
     Expose(ExposeArgs),
     /// Start this sandbox's streaming desktop and print a private, signed HTTPS link.
     Desktop {
+        /// Use this pool member for this invocation. Refused if another workspace holds it.
+        #[arg(long)]
+        member: Option<String>,
         /// Open the link in the default browser.
         #[arg(long)]
         open: bool,
@@ -368,6 +378,9 @@ fn parse_minutes(value: &str) -> Result<f64, String> {
                   --json, stdout carries the frames `run` uses, then one result frame."
 )]
 pub struct PipeArgs {
+    /// Use this pool member for this invocation. Refused if another workspace holds it.
+    #[arg(long, conflicts_with = "gate")]
+    pub member: Option<String>,
     /// Use the project's exclusive gate member.
     #[arg(long)]
     pub gate: bool,
@@ -406,6 +419,9 @@ pub struct SkillArgs {
                   the sandbox up again if needed) for up to 10 minutes. Exit status: 130 or 143 \
                   after SIGINT or SIGTERM; 125 when the connection failed or could not be reopened.")]
 pub struct ForwardArgs {
+    /// Use this pool member for this invocation. Refused if another workspace holds it.
+    #[arg(long)]
+    pub member: Option<String>,
     /// Local listening port, or auto to choose a free port.
     #[arg(long, value_parser = crate::transport::forward::parse_local_port)]
     pub local: Option<u16>,
@@ -433,6 +449,9 @@ pub struct ForwardArgs {
                   server keeps running; the access token is kept, so exposing the port again \
                   brings the same URL back).")]
 pub struct ExposeArgs {
+    /// Use this pool member for this invocation. Refused if another workspace holds it.
+    #[arg(long)]
+    pub member: Option<String>,
     /// The sandbox port the service listens on.
     #[arg(value_name = "PORT", value_parser = crate::transport::forward::parse_expose_port)]
     pub port: u16,
@@ -581,6 +600,9 @@ pub struct ShellArgs {
                   name inside it; otherwise DEST is the copy's new name. An existing file is \
                   replaced; an existing directory requires --merge. Plain fetch follows symbolic links.")]
 pub struct FetchArgs {
+    /// Use this pool member for this invocation. Refused if another workspace holds it.
+    #[arg(long)]
+    pub member: Option<String>,
     /// Merge a fetched directory into an existing copy, replacing matching files.
     #[arg(long)]
     pub merge: bool,

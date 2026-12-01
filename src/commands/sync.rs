@@ -26,7 +26,7 @@ use crate::sync::{
 use crate::system;
 use crate::transport::ssh::SshTarget;
 
-pub fn run(ctx: &Context) -> Result<u8, AppError> {
+pub fn run(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
     let started = Instant::now();
     let workspace = Workspace::current()?;
     let project = workspace.load_project(&ctx.paths)?;
@@ -45,14 +45,16 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
     // workspace or stopped while the sync runs.
     let store = Store::new(&ctx.paths);
     let key = workspace.key();
-    let (mut member, mut target, warm) = match warm_member(&ctx.paths, name, &key)? {
-        Some((member, target))
-            if lease::register(&store, name, &key, &member, LeaseKind::Session, "sync")? =>
-        {
-            (member, target, true)
-        }
+    let (mut member, mut target, warm) = match warm_member(
+        &ctx.paths,
+        name,
+        &key,
+        selected,
+        &LeaseRequest::new(LeaseKind::Session, "sync"),
+    )? {
+        Some((member, target)) => (member, target, true),
         _ => {
-            let (member, target) = bring_up(ctx)?;
+            let (member, target) = bring_up(ctx, selected)?;
             (member, target, false)
         }
     };
@@ -74,7 +76,7 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
                 member.name
             ));
             target.close_master();
-            match bring_up(ctx) {
+            match bring_up(ctx, selected) {
                 Ok(up) => {
                     (member, target) = up;
                     send(&member, &target)
@@ -123,9 +125,11 @@ struct Local<'a> {
     spec: &'a RunnerSpec,
 }
 
-fn bring_up(ctx: &Context) -> Result<(Member, SshTarget), AppError> {
+fn bring_up(ctx: &Context, selected: Option<&str>) -> Result<(Member, SshTarget), AppError> {
     let wctx = WorkspaceContext::open(ctx)?;
-    let up = wctx.pool(ctx).bring_up(
+    let mut pool = wctx.pool(ctx);
+    pool.selected_member = selected.map(str::to_owned);
+    let up = pool.bring_up(
         wctx.bring_up_options(false),
         Some(&LeaseRequest::new(LeaseKind::Session, "sync")),
     )?;

@@ -18,7 +18,9 @@ use crate::account::ProjectSettings;
 use crate::error::AppError;
 use crate::paths::Paths;
 use crate::provider::{self, Provider, SandboxState};
-use crate::state::{Lease, LeaseKind, Member, Store};
+#[cfg(test)]
+use crate::state::LeaseKind;
+use crate::state::{Lease, Member, Store};
 use crate::system;
 
 /// The hidden subcommand that runs [`idle_helper`].
@@ -145,29 +147,34 @@ pub fn register(
     project: &str,
     workspace: &str,
     member: &Member,
-    kind: LeaseKind,
-    label: &str,
+    selected: Option<&str>,
+    request: &super::LeaseRequest,
 ) -> Result<bool, AppError> {
     let pid = std::process::id();
-    let label: String = label.chars().take(120).collect();
     store.update(|state| {
         let pool = state.project_mut(project);
         let Some(slot) = pool.find_mut_by_key(&member.create_key) else {
             return Ok(false);
         };
-        if slot.affinity.as_deref() != Some(workspace)
+        if slot.id != member.id
+            || slot.role != crate::state::Role::Pool
+            || match selected {
+                Some(key) => slot.name != key && slot.id.as_deref() != Some(key),
+                None => slot.affinity.as_deref() != Some(workspace),
+            }
             || slot.bring_up_claimed_by_other()
             || slot.broken.is_some()
             || slot.recovery.restoring
         {
             return Ok(false);
         }
+        super::acquire::check_owner(slot, workspace)?;
         slot.leases
             .retain(|lease| lease.pid != pid && system::pid_alive(lease.pid));
         slot.leases.push(Lease {
             pid,
-            kind,
-            label,
+            kind: request.kind,
+            label: request.label.clone(),
             started_at: system::now_ms(),
             workspace: Some(workspace.to_string()),
             service: None,
@@ -557,9 +564,9 @@ mod tests {
         // Another live process (a child) holds a lease too.
         let mut other = crate::system::test_child();
         let other_pid = other.id();
-        assert!(register(&store, "app", "/w", &member, LeaseKind::Run, "cargo test").unwrap());
-        // A workspace the member does not belong to gets no lease.
-        assert!(!register(&store, "app", "/v", &member, LeaseKind::Run, "x").unwrap());
+        let run = crate::pool::LeaseRequest::new(LeaseKind::Run, "cargo test");
+        assert!(register(&store, "app", "/w", &member, None, &run).unwrap());
+        assert!(!register(&store, "app", "/v", &member, None, &run).unwrap());
         store
             .update(|state| {
                 state.project_mut("app").members[0].leases.push(Lease {
@@ -582,7 +589,7 @@ mod tests {
 
         let _ = other.kill();
         let _ = other.wait();
-        assert!(register(&store, "app", "/w", &member, LeaseKind::Run, "cargo test").unwrap());
+        assert!(register(&store, "app", "/w", &member, None, &run).unwrap());
         let last = finish(
             &store,
             "app",

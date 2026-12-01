@@ -217,10 +217,10 @@ impl Run<'_> {
 
         // A server always asks the provider: it must know whether the
         // member's files are restored, and it is not on the warm path.
-        let mut conn = if self.serve.is_some() || self.selected.is_some() {
+        let mut conn = if self.serve.is_some() {
             bring_up(ctx, &self.line, self.kind(), self.selected)?
         } else {
-            connect(ctx, &store, &name, &workspace, &self.line)?
+            connect(ctx, &name, &workspace, self.selected, &self.line)?
         };
         // Keep bring-up's shared restore progress and failure reporting. Take
         // the checkout only once the member is available, before snapshotting.
@@ -967,15 +967,19 @@ impl Sink for StartWatch<'_> {
 /// workspace's, else by acquiring and bringing it up.
 fn connect(
     ctx: &Context,
-    store: &Store,
     name: &str,
     workspace: &Workspace,
+    selected: Option<&str>,
     line: &str,
 ) -> Result<Conn, AppError> {
     let key = workspace.key();
-    if let Some((member, target)) = warm_member(&ctx.paths, name, &key)?
-        && lease::register(store, name, &key, &member, LeaseKind::Run, line)?
-    {
+    if let Some((member, target)) = warm_member(
+        &ctx.paths,
+        name,
+        &key,
+        selected,
+        &LeaseRequest::new(LeaseKind::Run, line),
+    )? {
         return Ok(Conn {
             member,
             target,
@@ -989,7 +993,7 @@ fn connect(
             restore_wait: Duration::ZERO,
         });
     }
-    bring_up(ctx, line, LeaseKind::Run, None)
+    bring_up(ctx, line, LeaseKind::Run, selected)
 }
 
 fn bring_up(

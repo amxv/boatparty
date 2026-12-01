@@ -12,8 +12,8 @@ use crate::provider::{BusyReason, ErrorKind};
 use crate::runner::{EXIT_MISSING, RunnerHost, SshRunner};
 use serde_json::json;
 
-pub fn run(ctx: &Context, open: bool) -> Result<u8, AppError> {
-    let ended = with_session(ctx, "desktop", |held| {
+pub fn run(ctx: &Context, member: Option<&str>, open: bool) -> Result<u8, AppError> {
+    let ended = with_session(ctx, member, "desktop", |held| {
         let id =
             held.member.id.as_deref().ok_or_else(|| {
                 AppError::new("member_pending", "the member has no sandbox id yet")

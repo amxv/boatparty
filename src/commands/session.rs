@@ -38,10 +38,11 @@ pub(crate) struct Ended<T> {
 /// labelled `label` while `work` runs, then let go.
 pub(crate) fn with_session<T>(
     ctx: &Context,
+    selected: Option<&str>,
     label: &str,
     work: impl FnOnce(&Held<'_>) -> Result<T, AppError>,
 ) -> Result<Ended<T>, AppError> {
-    target_session(ctx, label, false, None, work)
+    target_session(ctx, label, false, selected, work)
 }
 
 pub(crate) fn target_session<T>(
@@ -65,17 +66,14 @@ pub(crate) fn target_session<T>(
                 (up.member, up.target)
             }
         }
-    } else if let Some(selected) = selected {
-        let wctx = WorkspaceContext::open(ctx)?;
-        let mut pool = wctx.pool(ctx);
-        pool.selected_member = Some(selected.to_owned());
-        let up = pool.bring_up(
-            wctx.bring_up_options(false),
-            Some(&LeaseRequest::new(LeaseKind::Session, label)),
-        )?;
-        (up.member, up.target)
     } else {
-        connect(ctx, &store, name, &workspace, LeaseKind::Session, label)?
+        connect(
+            ctx,
+            name,
+            &workspace,
+            selected,
+            &LeaseRequest::new(LeaseKind::Session, label),
+        )?
     };
     let account = super::load_account(ctx)?;
     let times = LeaseTimes::for_project(&account.config, name);
@@ -120,22 +118,18 @@ pub(crate) fn target_session<T>(
 /// and bringing it up (which takes the lease in the same state write).
 pub(crate) fn connect(
     ctx: &Context,
-    store: &Store,
     project: &str,
     workspace: &Workspace,
-    kind: LeaseKind,
-    label: &str,
+    selected: Option<&str>,
+    lease: &LeaseRequest,
 ) -> Result<(Member, SshTarget), AppError> {
     let key = workspace.key();
-    if let Some((member, target)) = warm_member(&ctx.paths, project, &key)?
-        && lease::register(store, project, &key, &member, kind, label)?
-    {
+    if let Some((member, target)) = warm_member(&ctx.paths, project, &key, selected, lease)? {
         return Ok((member, target));
     }
     let wctx = WorkspaceContext::open(ctx)?;
-    let up = wctx.pool(ctx).bring_up(
-        wctx.bring_up_options(false),
-        Some(&LeaseRequest::new(kind, label)),
-    )?;
+    let mut pool = wctx.pool(ctx);
+    pool.selected_member = selected.map(str::to_owned);
+    let up = pool.bring_up(wctx.bring_up_options(false), Some(lease))?;
     Ok((up.member, up.target))
 }

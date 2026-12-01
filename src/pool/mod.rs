@@ -24,6 +24,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub use acquire::LeaseRequest;
+pub(crate) use acquire::check_owner;
 pub use bringup::{BringUp, Up, ensure_connected};
 
 pub use dedicated::recreate;
@@ -74,18 +75,20 @@ pub fn remote_checkout(project: &str) -> String {
     format!("/home/user/{project}")
 }
 
-/// This workspace's member and its SSH target, when the member's control
-/// master is alive. Reads the state without the lock and makes no provider
-/// call, so warm commands cost one `ssh -O check`.
+/// Take a lease through a live SSH connection. Check reachability outside
+/// the state lock, then revalidate the member and its owner under the lock.
 pub fn warm_member(
     paths: &Paths,
     project: &str,
     workspace: &str,
+    selected: Option<&str>,
+    request: &LeaseRequest,
 ) -> Result<Option<(Member, SshTarget)>, AppError> {
-    let state = Store::new(paths).load()?;
+    let store = Store::new(paths);
+    let state = store.load()?;
     let Some(member) = state
         .project(project)
-        .and_then(|pool| pool.affinity_member(workspace))
+        .and_then(|pool| pool.working_member(workspace, selected))
     else {
         return Ok(None);
     };
@@ -97,7 +100,12 @@ pub fn warm_member(
         return Ok(None);
     }
     let target = SshTarget::for_sandbox(paths, id);
-    Ok(target.reachable().then(|| (member.clone(), target)))
+    if target.reachable() && lease::register(&store, project, workspace, member, selected, request)?
+    {
+        Ok(Some((member.clone(), target)))
+    } else {
+        Ok(None)
+    }
 }
 
 /// A project's pool limits, from `account.toml`.

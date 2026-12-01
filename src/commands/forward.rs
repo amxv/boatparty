@@ -52,7 +52,7 @@ pub fn run(ctx: &Context, args: &ForwardArgs) -> Result<u8, AppError> {
     }
     let label = format!("forward {forward}");
     let began = Instant::now();
-    let ended = with_session(ctx, &label, |held| {
+    let ended = with_session(ctx, args.member.as_deref(), &label, |held| {
         drop(reserved);
         hold(ctx, held, &forward, began)
     })?;
@@ -293,9 +293,11 @@ fn pause_for(pause: Duration, interrupts: &Interrupts) -> Option<u8> {
 /// a new machine) so the next attempt reaches it. The lease this process
 /// holds keeps it up afterwards.
 fn bring_up_again(ctx: &Context, held: &Held<'_>) -> Result<(), AppError> {
-    let up = match super::WorkspaceContext::open(ctx)
-        .and_then(|wctx| wctx.pool(ctx).bring_up(wctx.bring_up_options(true), None))
-    {
+    let up = match super::WorkspaceContext::open(ctx).and_then(|wctx| {
+        let mut pool = wctx.pool(ctx);
+        pool.selected_member = Some(held.member.name.clone());
+        pool.bring_up(wctx.bring_up_options(true), None)
+    }) {
         Ok(up) => up,
         Err(error) => {
             ctx.out.note(format_args!(

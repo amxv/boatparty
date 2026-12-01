@@ -11,8 +11,13 @@ use crate::runner::{EXIT_MISSING, RunnerHost, RunnerSpec, SshRunner, remote_invo
 use crate::state::{Member, Store};
 use crate::transport::ssh::SshTarget;
 
-pub fn run(ctx: &Context, action: &str, name: Option<&str>) -> Result<u8, AppError> {
-    let ended = super::session::with_session(ctx, "service", |held| {
+pub fn run(
+    ctx: &Context,
+    member: Option<&str>,
+    action: &str,
+    name: Option<&str>,
+) -> Result<u8, AppError> {
+    let ended = super::session::with_session(ctx, member, "service", |held| {
         let spec = RunnerSpec::new(held.config.config());
         let host = SshRunner {
             target: held.target.clone(),

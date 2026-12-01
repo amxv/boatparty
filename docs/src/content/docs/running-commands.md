@@ -58,6 +58,22 @@ You can set the script runner yourself with `[run] script = "make"` or similar. 
 
 Options such as `--json` go before the name: `boatparty --json run test`.
 
+## Running beside a server on a spare
+
+Start the server on the spare in one terminal. Use the same member name from another terminal in the same worktree for tests, live edits and file transfers.
+
+```bash
+boatparty serve --member bp-app-2 -- npm run dev
+
+# In the other terminal
+boatparty run --member bp-app-2 -- npm test
+boatparty sync --member bp-app-2
+boatparty pipe --member bp-app-2 --sh 'cat > /tmp/fixture' < fixture.txt
+boatparty fetch --member bp-app-2 target/report.txt ./report.txt
+```
+
+Runs, syncs and server startup take turns in the worktree. A run holds its turn through copy-back. Once the server starts, it keeps its lease while other commands use the checkout. Commands without `--member` continue to use the worktree's regular member.
+
 ## What the command gets
 
 The command runs in the sandbox's checkout, `/home/user/<project>` (or `[sandbox] remote_path`), with:

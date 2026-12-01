@@ -54,10 +54,12 @@ This page lists every command and option in boatparty 0.5.1. `boatparty <command
 
 ## Running commands
 
+Use `--member NAME` on `run`, `serve`, `sync`, `shell`, `pipe`, `fetch`, `forward`, `expose`, `desktop` and `service` to target a pool member by name or ID for that command. Commands from the same worktree can share it. Another worktree's assignment or live lease prevents access.
+
 ### run
 
 ```text
-boatparty run [--sh LINE] [NAME [ARGS...]] [-- COMMAND...]
+boatparty run [--member NAME] [--sh LINE] [NAME [ARGS...]] [-- COMMAND...]
 ```
 
 Syncs the working tree, runs one command in the sandbox's checkout, streams its output, applies its file changes back to the working tree, and exits with the command's status. Give exactly one of:
@@ -75,7 +77,7 @@ Exit status: the command's own; 125 when boatparty failed; 130 or 143 after SIGI
 ### serve
 
 ```text
-boatparty serve [--forward [BIND:]LOCAL:REMOTE]... [--reverse [BIND:]REMOTE:LOCAL]...
+boatparty serve [--member NAME] [--forward [BIND:]LOCAL:REMOTE]... [--reverse [BIND:]REMOTE:LOCAL]...
                 [--ready-port PORT] [--max-minutes MINUTES] [--desktop]
                 [--sh LINE] [NAME [ARGS...]] [-- COMMAND...]
 ```
@@ -106,7 +108,7 @@ Prints the local URLs of running standalone and `serve` forwards in this workspa
 ### shell
 
 ```text
-boatparty shell [--gate] [-- COMMAND...]
+boatparty shell [--gate | --member NAME] [-- COMMAND...]
 ```
 
 Without a command, opens an interactive login shell in the sandbox's checkout. With `-- COMMAND...`, runs that one command (each word quoted) and exits with its status. Nothing is synced and no setup or ensure step runs; the shell or command gets `[run.env]`, the Git identity and the GitHub token when enabled. An interactive shell has no `--json` form.
@@ -118,7 +120,7 @@ Without a command, opens an interactive login shell in the sandbox's checkout. W
 ### pipe
 
 ```text
-boatparty pipe [--gate] (--sh LINE | -- COMMAND...)
+boatparty pipe [--gate | --member NAME] (--sh LINE | -- COMMAND...)
 ```
 
 Runs one command in the sandbox's checkout with this process's standard input as its standard input, byte for byte. Nothing is synced first and no setup or ensure step runs; credentials and `[run.env]` apply as for `run`. The input is never written to `runs.jsonl`, `state.json` or boatparty's messages. Files the command changes stay on the sandbox. If `pipe` dies, the sandbox stops the command within seconds.
@@ -133,19 +135,19 @@ Exit status: the command's own; 125; 130 or 143.
 ### sync
 
 ```text
-boatparty sync
+boatparty sync [--member NAME]
 ```
 
 Makes the sandbox's checkout identical to this working tree (tracked and untracked files minus ignored ones, the same HEAD and branch) without running anything. Only changed files are rewritten. Waits for an active run in the workspace and can update a running `serve`. Guide: [Sync and copy-back](/docs/sync-and-copy-back).
 
 ### service
 
-`boatparty service up|down|status [NAME]` manages detached helpers in the member checkout. Omit NAME to act on all configured helpers. See [Long-running helpers, devices and artifacts](/docs/long-running-helpers).
+`boatparty service [--member NAME] up|down|status [NAME]` manages detached helpers in the member checkout. Omit NAME to act on all configured helpers. See [Long-running helpers, devices and artifacts](/docs/long-running-helpers).
 
 ### fetch
 
 ```text
-boatparty fetch [--merge] [--move] PATH [DEST]
+boatparty fetch [--member NAME] [--merge] [--move] PATH [DEST]
 ```
 
 Copies a file or directory from the sandbox to this computer, without syncing. A relative PATH is resolved in the sandbox's checkout; an absolute one anywhere on the sandbox. DEST defaults to the current directory. If DEST is an existing directory, the copy keeps its name inside it; otherwise DEST is the new name. An existing file is replaced. Existing directory copies require `--merge`. Add `--move` to remove verified regular files from the source. Plain fetch follows symbolic links. Large copies travel by signed download.
@@ -224,7 +226,7 @@ This project's sandboxes: state, whether files are fully restored, auto-stop tim
 ### forward
 
 ```text
-boatparty forward REMOTE[:LOCAL] [--local PORT|auto] [--bind ADDR]
+boatparty forward [--member NAME] REMOTE[:LOCAL] [--local PORT|auto] [--bind ADDR]
 ```
 
 Forwards a local port to a sandbox port until Ctrl-C or SIGTERM, holding a `session` lease. LOCAL defaults to the same number as REMOTE. A ready line goes to stderr once it listens. Killing `forward` closes active forwarded connections and releases its local port. When the connection drops, it is reopened (bringing the sandbox up again if needed) for up to 10 minutes.
@@ -239,8 +241,8 @@ Exit status: 130 or 143 after SIGINT or SIGTERM; 125 when the connection failed 
 ### expose
 
 ```text
-boatparty expose PORT [--public] [--localhost] [--title TITLE]
-boatparty expose PORT --hide
+boatparty expose [--member NAME] PORT [--public] [--localhost] [--title TITLE]
+boatparty expose [--member NAME] PORT --hide
 ```
 
 Publishes a sandbox port on an HTTPS URL, printed on stdout only. The URL is stable for that sandbox and port across stops and resumes. Ports 22, 6080, 8090, 8911 and 47984 to 48010 are reserved and refused.
@@ -257,7 +259,7 @@ Without `--public` the URL carries an access token (`_token`); treat it like a p
 ### desktop
 
 ```text
-boatparty desktop [--open]
+boatparty desktop [--member NAME] [--open]
 ```
 
 Starts the sandbox's streaming desktop services for this boot and prints a private, signed HTTPS link. Open it within ten minutes. The sandbox keeps its usual idle deadline. Needs the `desktop` key permission. Guide: [Desktop and GUI apps](/docs/desktop).

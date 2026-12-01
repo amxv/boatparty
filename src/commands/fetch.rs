@@ -35,7 +35,7 @@ pub fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
     }
     let dest = args.dest.clone().unwrap_or_else(|| PathBuf::from("."));
     let label = format!("fetch {}", args.path);
-    let ended = with_session(ctx, &label, |held| {
+    let ended = with_session(ctx, args.member.as_deref(), &label, |held| {
         let remote = remote_path(&held.config.remote_checkout(), &args.path);
         let signed = held.member.id.clone().and_then(|sandbox_id| {
             Some(Signed {

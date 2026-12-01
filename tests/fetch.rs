@@ -35,6 +35,41 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn pipe_and_fetch_use_the_named_spare_without_assigning_it() {
+    let setup = E2e::new("transfer-spare");
+    let boat = setup.boat();
+    setup.start(&boat);
+    setup.cmd(&boat).arg("release").assert().success();
+    fs::create_dir_all(setup.remote().join("app")).unwrap();
+    // Force the slow path for pipe, then use the cached connection for fetch.
+    setup
+        .cmd(&boat)
+        .args(["pipe", "--member", "bp-app-1", "--sh", "cat > artifact"])
+        .write_stdin("borrowed output\n")
+        .assert()
+        .success();
+    let dest = setup.root.path().join("download");
+    setup
+        .cmd(&boat)
+        .env("FAKE_SSH_CHECK", "0")
+        .args(["fetch", "--member", ID, "artifact"])
+        .arg(&dest)
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(dest).unwrap(), "borrowed output\n");
+    let state = json_doc(&fs::read(setup.home().join("state/state.json")).unwrap());
+    let members = state["projects"]["app"]["members"].as_array().unwrap();
+    assert_eq!(members.len(), 1);
+    assert!(members[0]["affinity"].is_null());
+    assert_eq!(members[0]["leases"], serde_json::json!([]));
+    setup
+        .cmd(&boat)
+        .args(["pipe", "--gate", "--member", ID, "--", "true"])
+        .assert()
+        .code(2);
+}
+
+#[test]
 fn fetch_copies_files_and_directories_by_relative_or_absolute_path() {
     let setup = E2e::new("fetch-paths");
     let boat = setup.boat();

@@ -25,11 +25,15 @@ pub fn run(ctx: &Context, port: Option<u16>) -> Result<u8, AppError> {
     let state = store.load()?;
     let mut forwards = Vec::new();
     let mut expired = false;
-    if let Some(member) = state
+    for member in state
         .project(name)
-        .and_then(|pool| pool.affinity_member(&key))
+        .into_iter()
+        .flat_map(|pool| &pool.members)
     {
         for lease in &member.leases {
+            if lease.workspace.as_ref().or(member.affinity.as_ref()) != Some(&key) {
+                continue;
+            }
             let Some(serve) = &lease.service else {
                 continue;
             };
@@ -37,12 +41,7 @@ pub fn run(ctx: &Context, port: Option<u16>) -> Result<u8, AppError> {
                 expired = true;
                 continue;
             }
-            if serve.started
-                && lease
-                    .workspace
-                    .as_ref()
-                    .is_none_or(|workspace| workspace == &key)
-            {
+            if serve.started {
                 for forward in &serve.forwards {
                     if port.is_none_or(|port| port == forward.remote_port) {
                         forwards.push(Forward {
@@ -57,14 +56,12 @@ pub fn run(ctx: &Context, port: Option<u16>) -> Result<u8, AppError> {
     }
     if expired {
         store.update(|state| {
-            if let Some(member) = state
-                .project_mut(name)
-                .members
-                .iter_mut()
-                .find(|m| m.affinity.as_ref() == Some(&key))
-            {
+            for member in &mut state.project_mut(name).members {
                 for lease in &mut member.leases {
-                    if lease.service.is_some() && !service::held(&ctx.paths, lease) {
+                    if lease.service.is_some()
+                        && lease.workspace.as_ref().or(member.affinity.as_ref()) == Some(&key)
+                        && !service::held(&ctx.paths, lease)
+                    {
                         // A live client may still be finishing copy-back.
                         lease.service = None;
                     }
