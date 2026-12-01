@@ -726,6 +726,85 @@ fn members_start_from_the_base_with_its_sync_knowledge_and_sync_incrementally() 
 }
 
 #[test]
+fn base_status_identifies_the_checkout_and_the_compared_commits() {
+    let setup = project("base-comparison");
+    let boat = boat(&setup, world());
+    let repo = setup.repo();
+    let output = |args: &[&str]| {
+        let result = setup.cmd(&boat).args(args).output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let original = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "-qb", "gg/feature"]);
+    fs::write(repo.join("feature.lock"), "v1").unwrap();
+    let config = repo.join("boatparty.toml");
+    let text = fs::read_to_string(&config).unwrap().replace(
+        "stale_inputs = [\"deps.lock\"]",
+        "ref = \"origin/gg/feature\"\nstale_inputs = [\"feature.lock\"]",
+    );
+    fs::write(&config, &text).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "feature dependency"]);
+    let feature = git(&repo, &["rev-parse", "HEAD"]);
+    let remote = "refs/remotes/origin/gg/feature";
+    git(&repo, &["update-ref", remote, "HEAD"]);
+    output(&["base", "build"]);
+    let report = || json_of(output(&["--json", "base", "status"]).as_bytes());
+    assert!(report()["staleness"].get("comparison").is_none());
+    assert!(!output(&["base", "status"]).contains("your checkout"));
+
+    git(
+        &repo,
+        &["commit", "--allow-empty", "-qm", "local feature commit"],
+    );
+    assert_eq!(report()["staleness"]["comparison"]["ref_commit"], feature);
+    git(&repo, &["checkout", "-q", "main"]);
+    fs::write(&config, text).unwrap();
+    let status = report();
+    let comparison = &status["staleness"]["comparison"];
+    assert_eq!(
+        comparison,
+        &json!({
+            "checkout_branch": "main", "checkout_commit": original,
+            "base_commit": feature, "base_ref": remote, "ref_commit": feature
+        })
+    );
+    assert_shape("base status", &status);
+    let input = &status["staleness"]["inputs"][0];
+    assert!(input["base"].is_string());
+    assert_eq!(input["base"], input["current"]);
+    for args in [&["base", "status"][..], &["base", "status", "--why"]] {
+        let text = output(args);
+        assert!(
+            text.contains("your checkout is main at")
+                && text.contains("with base ref origin/gg/feature at")
+        );
+    }
+
+    git(&repo, &["update-ref", remote, "HEAD"]);
+    for command in ["status", "init"] {
+        assert!(output(&[command]).contains("your checkout is main at"));
+        let summary = json_of(output(&["--json", command]).as_bytes());
+        assert_shape(command, &summary);
+        assert_eq!(summary["base"]["comparison"]["ref_commit"], original);
+    }
+    git(&repo, &["checkout", "-q", "--detach", "HEAD"]);
+    assert!(output(&["base", "status"]).contains("your checkout is detached HEAD at"));
+    git(&repo, &["update-ref", "-d", remote]);
+    let status = report();
+    assert_eq!(
+        status["staleness"]["comparison"]["base_ref"],
+        "origin/gg/feature"
+    );
+    assert!(status["staleness"]["comparison"]["ref_commit"].is_null());
+}
+
+#[test]
 fn base_status_reports_freshness_and_rm_removes_snapshot_record_and_builder() {
     let setup = project("base-status");
     let world = world();

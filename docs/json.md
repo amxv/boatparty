@@ -283,7 +283,15 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
   "detected_from": ["Cargo.toml"],
   "registered": true,
   "account_file": "/Users/me/.config/boatparty/account.toml",
-  "base": { "present": false, "stale": null, "reasons": [] }
+  "base": {
+    "present": true, "snapshot": "bp-app", "commit": "20f65ed9efbe2f0d39788951ecc73c53c3544a8a",
+    "built_at": "2026-11-15T08:00:00Z", "stale": false, "reasons": [],
+    "comparison": {
+      "checkout_branch": "feature", "checkout_commit": "20f65ed9efbe2f0d39788951ecc73c53c3544a8a",
+      "base_commit": "20f65ed9efbe2f0d39788951ecc73c53c3544a8a", "base_ref": "refs/remotes/origin/main",
+      "ref_commit": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+    }
+  }
 }
 ```
 
@@ -375,6 +383,11 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
   "untracked": [ { "id": "bx_34567890", "name": "bp-app-2", "state": "stopped" } ],
   "base": {
     "present": true,
+    "comparison": {
+      "checkout_branch": "feature", "checkout_commit": "20f65ed9efbe2f0d39788951ecc73c53c3544a8a",
+      "base_commit": "20f65ed9efbe2f0d39788951ecc73c53c3544a8a", "base_ref": "refs/remotes/origin/main",
+      "ref_commit": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+    },
     "refreshing": false,
     "last_refresh_error": null,
     "refresh_detail": null,
@@ -839,6 +852,8 @@ A gate streams stdout, stderr and events like `run`. Its result names the exact 
 
 `base` is the record as in `base build` (`null` without one). `saved` is the saved snapshot at the provider; `staleness` compares the base with its ref now (`behind` in commits, `inputs_changed` lists changed `stale_inputs`); `allowance` is the account's saved-snapshot allowance.
 
+When the checkout differs from the locally resolved base ref, `staleness.comparison` identifies the checkout and both endpoints of the comparison. `checkout_branch` is null for detached HEAD. `base_commit` is the saved commit. `base_ref` names the comparison ref and `ref_commit` is its current commit, or null if the ref is unavailable locally. A matching checkout omits `comparison`. The `base` summaries in `status` and `init` use the same optional object.
+
 <!-- shape: base status -->
 ```json
 {
@@ -865,6 +880,11 @@ A gate streams stdout, stderr and events like `run`. Its result names the exact 
   "last_refresh_error": null,
   "refresh_detail": null,
   "staleness": {
+    "comparison": {
+      "checkout_branch": "feature", "checkout_commit": "20f65ed9efbe2f0d39788951ecc73c53c3544a8a",
+      "base_commit": "20f65ed9efbe2f0d39788951ecc73c53c3544a8a", "base_ref": "refs/remotes/origin/main",
+      "ref_commit": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+    },
     "inputs": [{"path":"Cargo.lock","base":null,"current":"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"}],
     "age_ms": 3600000,
     "ref": "refs/remotes/origin/main",

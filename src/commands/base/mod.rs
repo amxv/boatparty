@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::WorkspaceContext;
 use crate::Context;
-use crate::base::staleness::{self, Staleness, short_ref};
+use crate::base::staleness::{self, Comparison, Staleness, short_ref};
 use crate::base::{self, BaseRecord};
 use crate::cli::{BaseAction, BaseArgs, BaseRmArgs};
 use crate::error::AppError;
@@ -220,6 +220,9 @@ fn status(ctx: &Context, why: bool) -> Result<u8, AppError> {
         Some(_) => {}
     }
     if let Some(staleness) = &staleness {
+        if let Some(comparison) = &staleness.comparison {
+            ctx.out.text(comparison_text(comparison));
+        }
         if why && let Some(inputs) = &staleness.inputs {
             for input in inputs {
                 ctx.out.text(format_args!(
@@ -276,6 +279,25 @@ fn assess(
         &config.base,
         system::now_ms(),
     ))
+}
+
+fn comparison_text(comparison: &Comparison) -> String {
+    let checkout = comparison
+        .checkout_branch
+        .as_deref()
+        .unwrap_or("detached HEAD");
+    let head = short(&comparison.checkout_commit);
+    let base = short(&comparison.base_commit);
+    let name = short_ref(&comparison.base_ref);
+    match &comparison.ref_commit {
+        Some(commit) => format!(
+            "your checkout is {checkout} at {head}; comparing saved base {base} with base ref {name} at {}",
+            short(commit)
+        ),
+        None => format!(
+            "your checkout is {checkout} at {head}; cannot compare saved base {base} with base ref {name} (ref unavailable locally)"
+        ),
+    }
 }
 
 fn rm(ctx: &Context, args: &BaseRmArgs) -> Result<u8, AppError> {
@@ -370,24 +392,31 @@ pub fn summary(ctx: &Context, project: &ProjectConfig, root: &Path) -> (Value, O
         .map(|staleness| staleness.reasons.clone())
         .unwrap_or_default();
     let stale = staleness.as_ref().map(|staleness| staleness.stale);
+    let comparison = staleness.as_ref().and_then(|s| s.comparison.as_ref());
     let note = (stale == Some(true)).then(|| {
-        format!(
+        let mut note = format!(
             "the base {} is stale ({}); `boatparty base build` refreshes it",
             record.snapshot,
             reasons.join("; ")
-        )
+        );
+        if let Some(comparison) = comparison {
+            note.push('\n');
+            note.push_str(&comparison_text(comparison));
+        }
+        note
     });
-    (
-        json!({
-            "present": true,
-            "snapshot": record.snapshot,
-            "commit": record.commit,
-            "built_at": crate::runs::rfc3339(record.built_at),
-            "stale": stale,
-            "reasons": reasons,
-        }),
-        note,
-    )
+    let mut summary = json!({
+        "present": true,
+        "snapshot": record.snapshot,
+        "commit": record.commit,
+        "built_at": crate::runs::rfc3339(record.built_at),
+        "stale": stale,
+        "reasons": reasons,
+    });
+    if let Some(comparison) = comparison {
+        summary["comparison"] = json!(comparison);
+    }
+    (summary, note)
 }
 
 fn saved_json(saved: &SavedSnapshot) -> Value {

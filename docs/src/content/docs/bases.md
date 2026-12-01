@@ -163,6 +163,8 @@ By default, the first build creates a blank builder and later builds reuse its d
 
 `base status --why` shows the saved commit and current ref's object ID for each configured input. An absent path appears as `absent`. An explicit project list, including `stale_inputs = []`, replaces all preset defaults. Status uses the recorded base ref unless the project configures a ref.
 
+When your checkout differs from the base ref, `base status` names your branch (or detached HEAD) and commit, the saved base commit, and the locally resolved ref used for the comparison. For example, on `main` with `[base] ref = "origin/feature"`, the second ID in each `--why` row comes from `origin/feature`. Uncommitted edits do not affect those IDs. The stale-base notice in `status` and `init` includes the same context.
+
 Use `base shell` to inspect the builder or `base shell -- ls -la` to run a single command there. This takes the builder lock and resumes or creates an isolated builder. Edits can enter a subsequent base build. To refuse publication when a path exists, set `[base] forbid = ["~/.aws/credentials", ".env"]` (default empty). Paths are literal, absolute, home-relative or relative to the checkout. The check includes dangling symlinks and fails if inspection fails. It runs after settle and hydration, immediately before stop.
 
 Automatic refresh defaults off. Enable it with `[base] auto_refresh = true`. An enabled project's status shows a background failure with its UTC timestamp, triggering creation and underlying error for 24 hours or until a successful build.

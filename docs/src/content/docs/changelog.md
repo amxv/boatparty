@@ -10,6 +10,10 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
+## Unreleased
+
+- When your checkout differs from the base ref, `base status` identifies the checkout, saved base commit and ref used for staleness checks. The stale-base notice in `status` and `init` includes the same context.
+
 ## 0.7.0 - 2026-12-01
 
 - Start a command in the background with `run --detach`, then follow it with `jobs`, `logs [-f]`, `wait` and `status`. Detached runs have a deadline (`--timeout`, default from `[run] timeout_seconds`, 3600 seconds) and survive closing the terminal, as long as the submitting computer stays on.

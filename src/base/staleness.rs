@@ -22,7 +22,18 @@ pub struct Input {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Comparison {
+    pub checkout_branch: Option<String>,
+    pub checkout_commit: String,
+    pub base_commit: String,
+    pub base_ref: String,
+    pub ref_commit: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Staleness {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<Comparison>,
     pub inputs: Option<Vec<Input>>,
     pub age_ms: u64,
     /// The base ref now (full name) and the commit it points at, when it
@@ -48,11 +59,22 @@ pub fn assess(
     now: u64,
 ) -> Staleness {
     let age_ms = now.saturating_sub(base.built_at);
-    let current = reference::resolve(
-        info,
-        settings.git_ref.as_deref().or(base.git_ref.as_deref()),
-    )
-    .ok();
+    let wanted = settings.git_ref.as_deref().or(base.git_ref.as_deref());
+    let current = reference::resolve(info, wanted).ok();
+    let comparison = match &current {
+        Some(r) if r.commit == info.head && (r.branch.is_none() || r.branch == info.branch) => None,
+        _ => current
+            .as_ref()
+            .map(|r| r.name.as_str())
+            .or(wanted)
+            .map(|name| Comparison {
+                checkout_branch: info.branch.clone(),
+                checkout_commit: info.head.clone(),
+                base_commit: base.commit.clone(),
+                base_ref: name.to_string(),
+                ref_commit: current.as_ref().map(|r| r.commit.clone()),
+            }),
+    };
     let have_base = reference::commit_of(info, &base.commit).is_some();
     let (behind, inputs) = match (&current, have_base) {
         (Some(current), true) => (
@@ -77,6 +99,7 @@ pub fn assess(
         settings,
     );
     Staleness {
+        comparison,
         inputs,
         age_ms,
         git_ref: current.as_ref().map(|current| current.name.clone()),
