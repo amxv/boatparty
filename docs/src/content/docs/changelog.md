@@ -10,6 +10,10 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
+## Unreleased
+
+- Short commands no longer hang waiting for the memory sampler. If the runner stalls during cleanup, boatparty reports the command's exit status and a cleanup error after ten minutes.
+
 ## 0.7.2 - 2026-12-01
 
 - Commands from one worktree can share a borrowed member until its last live lease ends. `sync`, `pipe`, `fetch`, `forward`, `expose`, `desktop` and `service` now accept `--member NAME` alongside `run`, `serve` and `shell`.

@@ -1055,7 +1055,7 @@ Every failure of boatparty itself exits 125 with one of these codes. Codes are s
 | `sync_failed` | The working tree could not be mirrored |
 | `sandbox_stopped` | The provider confirmed that the sandbox stopped under the command |
 | `no_job` | No such detached job in the current project |
-| `run_failed` | The runner ended without reporting the command's result |
+| `run_failed` | The runner ended without reporting the result, or failed to finish cleanup within ten minutes after reporting the command's exit status |
 | `fetch_failed` | `fetch` could not copy the path back |
 | `port_in_use` | A local port a forward needs is taken |
 | `desktop_failed` | The streaming services failed to start or the local browser failed to open |

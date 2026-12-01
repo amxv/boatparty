@@ -214,7 +214,10 @@ mode_run() {
   sample_memory "$sample" "$owner_pid" </dev/null >/dev/null 2>&1 5>&- &
   sampler=$!
   { wait "$pid"; } 2>/dev/null || rc=$?
-  kill "$sampler" 2>/dev/null || true
+  printf '\n%s!exited %s\n' "$nonce" "$rc" >&2
+  # A short command can finish during the sampler subshell's startup, when
+  # TERM can be lost. No graceful shutdown is needed: samples use rename.
+  kill -KILL "$sampler" 2>/dev/null || true
   wait "$sampler" 2>/dev/null || true
   if [[ -s "$sample" ]]; then
     read -r peak total <"$sample" || true
@@ -226,12 +229,12 @@ mode_run() {
     cpu_percent=$((100 * (cpu_steal - start_steal) / (cpu_total - start_total)))
   fi
   if [[ "$mode" != supervise ]]; then
-    if [[ ! -e "$state/out/$nonce.cancelled" ]]; then kill "$watcher" 2>/dev/null || true; fi
+    if [[ ! -e "$state/out/$nonce.cancelled" ]]; then kill -KILL "$watcher" 2>/dev/null || true; fi
     # During cancellation the watcher finishes TERM/KILL escalation.
     wait "$watcher" 2>/dev/null || true
   fi
   if [[ -n "$ready" ]]; then
-    kill "$ready" 2>/dev/null || true
+    kill -KILL "$ready" 2>/dev/null || true
     wait "$ready" 2>/dev/null || true
   fi
   stop_token

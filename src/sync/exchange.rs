@@ -36,6 +36,7 @@ const AFTER_TRAILER: Duration = Duration::from_secs(5);
 /// How long a cancelled command gets to stop and report before the
 /// connection is cut.
 const CANCEL_GRACE: Duration = Duration::from_secs(15);
+const CLEANUP_LIMIT: Duration = Duration::from_secs(600);
 const TICK: Duration = Duration::from_millis(100);
 
 /// Where an exchange's output goes.
@@ -46,6 +47,11 @@ pub trait Sink {
     fn stderr(&mut self, bytes: &[u8]);
     /// An event frame, such as `started`.
     fn event(&mut self, _name: &str) {}
+    /// A run attachment decodes runner events inside its stdout frames.
+    /// Keep the exit and its observation time across SSH reconnects.
+    fn command_exit(&self) -> Option<(u8, Instant)> {
+        None
+    }
     /// One of boatparty's own log lines, such as a seed falling back.
     fn note(&mut self, _message: &str) {}
 }
@@ -232,18 +238,16 @@ pub fn run(
     }
     let _ = close_tx.send(Feed::Close);
     let status = reap(&mut connection, watched.killed);
-    if watched.timed_out {
+    if let Some(error) = watched.timeout {
         if let Some(mut pack) = pack {
             let _ = pack.kill();
             let _ = pack.wait();
         }
-        return Err(host.explain_timeout(AppError::new(
-            "step_timeout",
-            format!(
-                "sync before command start timed out after {}s",
-                sync_limit.expect("timed sync").as_secs()
-            ),
-        )));
+        return Err(if error.code() == "step_timeout" {
+            host.explain_timeout(error)
+        } else {
+            error
+        });
     }
     let pack_bytes = writer.join().unwrap_or(0);
     let trailer = filter.result();
@@ -273,7 +277,7 @@ pub fn run(
 }
 
 struct Watch {
-    timed_out: bool,
+    timeout: Option<AppError>,
     killed: bool,
     cancelled: bool,
 }
@@ -301,8 +305,10 @@ fn watch(
     let mut exited_at: Option<Instant> = None;
     let mut trailer_at: Option<Instant> = None;
     let mut cancel_at: Option<Instant> = None;
+    let mut command_exit = None;
+    let cleanup_limit = cleanup_limit();
     let mut result = Watch {
-        timed_out: false,
+        timeout: None,
         killed: false,
         cancelled: false,
     };
@@ -319,6 +325,10 @@ fn watch(
                             }
                         }
                         Piece::Event(name) => {
+                            if let Some(code) = exit_event(&name) {
+                                command_exit.get_or_insert((code, Instant::now()));
+                                continue;
+                            }
                             if matches!(name.as_str(), "armed" | "synced" | "started") {
                                 syncing = None;
                             }
@@ -376,11 +386,40 @@ fn watch(
         }
         let overdue =
             |at: Option<Instant>, limit: Duration| at.is_some_and(|at| at.elapsed() > limit);
-        if sync_limit.is_some_and(|limit| overdue(syncing, limit)) {
-            result.timed_out = true;
+        if let Some(limit) = sync_limit
+            && overdue(syncing, limit)
+        {
+            result.timeout = Some(AppError::new(
+                "step_timeout",
+                format!(
+                    "sync before command start timed out after {}s",
+                    limit.as_secs()
+                ),
+            ));
             result.killed = true;
             let _ = connection.kill();
             break;
+        }
+        if cancel_at.is_none()
+            && let Some((code, at)) = command_exit.or_else(|| sink.command_exit())
+            && at.elapsed() >= cleanup_limit
+        {
+            result.timeout = Some(AppError::new(
+                "run_failed",
+                format!(
+                    "command exited with status {code}, but the runner did not finish cleanup within {}s",
+                    cleanup_limit.as_secs()
+                ),
+            ));
+            // Give the remote supervisor time to stop the worker and release
+            // its lock. A broken connection still gets the cancel grace bound.
+            result.cancelled = true;
+            cancel_at = Some(Instant::now());
+            let _ = close.send(if detached {
+                Feed::Control(b"C\n")
+            } else {
+                Feed::Close
+            });
         }
         if overdue(exited_at, PIPE_GRACE) {
             break;
@@ -392,6 +431,20 @@ fn watch(
         }
     }
     result
+}
+
+pub(super) fn exit_event(name: &str) -> Option<u8> {
+    name.strip_prefix("exited ")?.parse().ok()
+}
+
+fn cleanup_limit() -> Duration {
+    // Test fixtures can shorten the deadline when exercising a stuck worker.
+    std::env::var("BOATPARTY_TEST_CLEANUP_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map(Duration::from_secs)
+        .unwrap_or(CLEANUP_LIMIT)
+        .min(CLEANUP_LIMIT)
 }
 
 /// Wait for the child, killing it if it does not exit soon after its pipes

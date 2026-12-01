@@ -18,6 +18,7 @@ struct Replay<'a> {
     ended: bool,
     attached: bool,
     invalid: bool,
+    command_exit: Option<(u8, Instant)>,
 }
 
 impl Sink for Replay<'_> {
@@ -46,7 +47,13 @@ impl Sink for Replay<'_> {
                     for piece in self.stderr.push_pieces(payload) {
                         match piece {
                             Piece::Bytes(bytes) => self.sink.stderr(&bytes),
-                            Piece::Event(name) => self.sink.event(&name),
+                            Piece::Event(name) => {
+                                if let Some(code) = exchange::exit_event(&name) {
+                                    self.command_exit.get_or_insert((code, Instant::now()));
+                                } else {
+                                    self.sink.event(&name);
+                                }
+                            }
                         }
                     }
                 }
@@ -69,6 +76,10 @@ impl Sink for Replay<'_> {
                 .extend_from_slice(&bytes[..space.min(bytes.len())]);
         }
         self.sink.stderr(bytes);
+    }
+
+    fn command_exit(&self) -> Option<(u8, Instant)> {
+        if self.ended { None } else { self.command_exit }
     }
 
     fn event(&mut self, name: &str) {
@@ -100,6 +111,7 @@ pub(super) fn run(
         ended: false,
         attached: false,
         invalid: false,
+        command_exit: None,
     };
     let mut exchange = exchange::run(host, spec, &mut replay, cancel)?;
     if !replay.armed {

@@ -65,6 +65,76 @@ fn eventually(mut f: impl FnMut() -> bool) -> bool {
 }
 
 #[test]
+fn a_sampler_that_misses_term_cannot_hold_the_commands_exit() {
+    let setup = E2e::new("sampler-exit");
+    let boat = setup.boat();
+    setup.start(&boat);
+    let perl = setup.root.path().join("bin/perl");
+    // Force the missed signal without relying on scheduling. Leave evidence
+    // if the runner waits for the sampler to exit on its own.
+    fs::write(
+        &perl,
+        r#"#!/bin/sh
+case "$2" in
+  *"/proc/meminfo"*) exec /usr/bin/perl -e '
+    $SIG{TERM} = "IGNORE"; open(my $f, ">", "$ENV{PROBE}/sampling") or die; close $f;
+    sleep 5; open(my $late, ">", "$ENV{PROBE}/late") or die; exit 0';;
+esac
+exec /usr/bin/perl "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&perl, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = setup.cmd(&boat)
+        .env("PROBE", setup.root.path())
+        .args(["run", "--sh", "for i in {1..100}; do if test -f \"$PROBE/sampling\"; then exit 17; fi; sleep .05; done; exit 1"])
+        .output().unwrap();
+    assert_eq!(output.status.code(), Some(17), "{output:?}");
+    assert!(
+        !setup.root.path().join("late").exists(),
+        "runner waited for sampler"
+    );
+}
+
+#[test]
+fn a_stuck_cleanup_reports_the_exit_and_releases_the_member() {
+    let setup = E2e::new("run-cleanup");
+    let boat = setup.boat();
+    setup.start(&boat);
+    let git = setup.root.path().join("bin/git");
+    // Block the runner staging the post-command checkout.
+    fs::write(
+        &git,
+        r#"#!/bin/sh
+if [ "$1" = add ] && [ -f "$PROBE/block" ]; then exec sleep 30; fi
+exec /usr/bin/git "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = setup
+        .cmd(&boat)
+        .env("BOATPARTY_TEST_CLEANUP_SECONDS", "1")
+        .env("PROBE", setup.root.path())
+        .args(["run", "--sh", "sleep 2; touch \"$PROBE/block\"; exit 23"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(125), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(
+            "command exited with status 23, but the runner did not finish cleanup within 1s"
+        ),
+        "{output:?}"
+    );
+    fs::remove_file(setup.root.path().join("block")).unwrap();
+    setup
+        .cmd(&boat)
+        .args(["run", "--", "true"])
+        .assert()
+        .success();
+}
+
+#[test]
 fn a_mid_frame_drop_replays_exact_bytes_and_the_original_exit() {
     let setup = E2e::new("reattach-bytes");
     let boat = setup.boat();

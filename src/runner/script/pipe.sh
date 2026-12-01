@@ -103,6 +103,7 @@ mode_pipe() {
   watcher=$!
   exec 8<&-
   { wait "$pid"; } 2>/dev/null || rc=$?
+  printf '\n%s!exited %s\n' "$nonce" "$rc" >&2
   if [[ -e "$state/out/$nonce.cancelled" ]]; then
     wait "$watcher" 2>/dev/null || true
   else

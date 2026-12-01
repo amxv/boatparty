@@ -27,7 +27,8 @@
 # A gate that still has a remote owner exits 95 before receiving its pack.
 # Results travel on stderr as frames keyed by a per-invocation nonce:
 #   event:                "\n<nonce>!<event>\n" (run and pipe emit "started";
-#                         serve also "ready")
+#                         serve also "ready"; "exited <code>" starts the
+#                         deadline for reporting the result after cleanup)
 #   trailer, always last: "\n<nonce> <exit-code> <resulting-tree> <patch-bytes> [<cpu-steal-percent> <peak-bytes> <total-bytes> <oom-delta> <free-bytes> <floor-bytes>] ("-" means unavailable)\n"
 #   or, with exit 97:     "\n<nonce> needfull\n"
 # In attached modes everything else on stderr and all stdout pass through.
