@@ -16,7 +16,10 @@ prefix="${1:-$HOME/.boatparty-tools}"
 [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || { echo "install-zigbuild: x86_64 Linux only" >&2; exit 1; }
 
 fetch() { # url sha256 dest
-  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$3" "$1"
+  # Release assets redirect to time-limited URLs. Revalidate the redirect
+  # and retry HTTP failures such as 618 outside curl's default retry list.
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-all-errors \
+    -H 'Cache-Control: no-cache' -o "$3" "$1"
   echo "$2  $3" | sha256sum -c - >&2
 }
 
