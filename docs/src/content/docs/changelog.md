@@ -10,8 +10,9 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
-## 0.7.4 - 2026-12-01
+## 0.7.5 - 2026-12-01
 
+- 0.7.4 was tagged but never published because a new test needed `timeout`, which macOS lacks. Its changes ship here.
 - Runs on different members can now overlap in one worktree. A queued command keeps its member awake and checks whether it needs to resume before starting. Local snapshots and copy-back still take turns.
 
 ## 0.7.3 - 2026-12-01
