@@ -10,7 +10,7 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
-## Unreleased
+## 0.7.2 - 2026-12-01
 
 - Commands from one worktree can share a borrowed member until its last live lease ends. `sync`, `pipe`, `fetch`, `forward`, `expose`, `desktop` and `service` now accept `--member NAME` alongside `run`, `serve` and `shell`.
 
