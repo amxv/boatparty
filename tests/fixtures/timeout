@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""The subset of GNU timeout used by detached jobs in the fake sandbox."""
+
+import os
+import signal
+import subprocess
+import sys
+
+kill_after, duration, *command = sys.argv[1:]
+if not kill_after.startswith("--kill-after=") or not duration.endswith("s"):
+    sys.exit("expected timeout --kill-after=Ns Ns COMMAND...")
+grace = int(kill_after.removeprefix("--kill-after=").removesuffix("s"))
+seconds = int(duration[:-1])
+
+child = subprocess.Popen(command, start_new_session=True)
+try:
+    status = child.wait(timeout=seconds)
+except subprocess.TimeoutExpired:
+    os.killpg(child.pid, signal.SIGTERM)
+    try:
+        child.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+    sys.exit(124)
+sys.exit(status if status >= 0 else 128 - status)

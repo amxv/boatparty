@@ -83,6 +83,14 @@ impl E2e {
     fn tools(&self) {
         let bin = self.root.path().join("bin");
         fs::create_dir_all(&bin).unwrap();
+        // The Linux job worker invokes timeout on the sandbox via SSH. Our
+        // fake SSH executes that command on the host, where macOS can lack it.
+        #[cfg(target_os = "macos")]
+        std::os::unix::fs::symlink(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/timeout"),
+            bin.join("timeout"),
+        )
+        .unwrap();
         let ssh = format!(
             "#!/bin/sh\n\
              for a in \"$@\"; do\n\
