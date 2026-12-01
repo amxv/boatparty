@@ -625,3 +625,15 @@ Measured with default-size scratch sandboxes. The project environment held one s
 | Child of its snapshot (`bx_cnxx26wq`) | Present | Present |
 
 A fresh named environment created with `safeForThirdParties: true` returned version 1, all four effective credential switches false, and `proxyAiCredentials: false`. Deleting that environment while its builder was stopped left the builder pinned to its original name and v1. After resume both canaries remained absent. Explicit sandbox `noEnv` and an isolated named environment therefore produced different delivery behavior in snapshot descendants. All scratch resources were removed.
+
+## SSH, auto-stop and the last write (2026-12-01)
+
+On a default, no-env scratch sandbox (`bx_jd9u664s`), a resume with TTL 120 seconds set `archiveAfter` to 01:41:27.034 UTC. A foreground loop over raw Boat SSH wrote and synced a home file every five seconds. SSH timed out with exit 255. The provider reported a completed snapshot at 01:41:31.035 and a stopped sandbox at 01:41:31.075. After resume, both the marker from before the first stop request and the last marker, dated 01:41:27, were readable. The scratch sandbox was deleted.
+
+Boat enforced its lifetime while SSH was busy. In this trial ordinary auto-stop completed a snapshot before marking the sandbox stopped. We did not reproduce rollback of the home file. Section 4 describes exclusions on new machines. A forced stop can explicitly retain an older snapshot. The original incident’s stop type and snapshot timestamps are unknown.
+
+## Missing restore entries (2026-12-01)
+
+The affected client's run log records 51.783 s of initial restore, followed by successful commands on the same member. A later invocation spent 817.962 s including replacement. Its stderr recorded 108006 of 108650 entries and a provider health reason that a path was absent after streaming the archive and could not be placed from the index, after 60 tries. The replacement restored in 48.110 s. The initial successful restore and subsequent writes mean the later failed restore cannot be attributed to the original saved base from this evidence.
+
+On a default-size no-env scratch builder (`bx_dsp8gcz2`) we created a release binary as a hard link, unlinked the old deps path, replaced the binary with a new hard link, synced the filesystem, stopped it and forked its completed snapshot onto another default-size machine (`bx_uq7jdkqr`). Both retained paths in the fork had the builder’s SHA-256 hash, and the old deps path was absent. Both sandboxes were deleted. This exercise did not reproduce an inconsistent archive. Boatparty waits for warm-up, settle, sync, hydration and stop before saving a base. Boat produces the archive and restores its index. The provider reported the missing entry, but distinguishing a capture race, storage error and restore bug requires its capture and restore logs.

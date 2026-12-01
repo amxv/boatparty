@@ -72,7 +72,7 @@ fn execute(
     record: &mut Value,
 ) -> Result<u8, AppError> {
     let began = Instant::now();
-    let ended = target_session(ctx, line, gate, |held| {
+    let ended = target_session(ctx, line, gate, None, |held| {
         let config = held.config;
         let token_source = config.run_token_source();
         // Read only now that the command is about to run; held in memory.

@@ -183,3 +183,5 @@ boatparty treats these as secrets and never puts them in an argument list, a log
 Boatparty keeps the project environment off the base builder. In a project with secrets it attaches a new, credential-disabled environment exclusively to the builder and retires it before warming the disk.
 
 A member created with `noEnv` keeps that protection across resumes. Boat supports choosing a named environment on resume, but its no-env protection is one-way. For these members, `env apply` reports the need for recreation. Preserve any sandbox-only files first. Builders require verified isolation at creation and a matching provider pin. [Boat resume API](https://docs.boat.dev/api/reference/sandboxes/resume-sandbox)
+
+`env apply` reports members needing replacement by name. Preserve any sandbox-only files first. Pass `env apply MEMBER --recreate` or `env apply --all --recreate` to discard incompatible member disks and provision replacements. The default keeps those disks. Builder replacement still uses `base rm` and `base build`.

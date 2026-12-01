@@ -243,7 +243,9 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
         version(&pool.store, &pool.project, &e.name, e.version)?;
     }
     let selected = match action {
-        EnvAction::Apply { member, all: false } => Some(
+        EnvAction::Apply {
+            member, all: false, ..
+        } => Some(
             pool.resolve(member.as_deref())?
                 .id
                 .ok_or_else(|| AppError::new("no_member", "member has no sandbox yet"))?,
@@ -291,7 +293,7 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
                         .and_then(|v| v.parse::<u64>().ok())
                         == Some(b.built_at)
             });
-        let permanently_isolated = !builder
+        let mut permanently_isolated = !builder
             && expected.is_some()
             && (incompatible_base
                 || sandbox
@@ -315,6 +317,23 @@ pub fn run(ctx: &Context, action: &EnvAction) -> Result<u8, AppError> {
                 result = "recreate";
                 ctx.out.note(format_args!("{member} needs recreation for a member-only change: boatparty rm {member}, then rerun the command that uses it"));
             }
+        }
+        if !builder
+            && result == "recreate"
+            && matches!(action, EnvAction::Apply { recreate: true, .. })
+        {
+            let local = local.ok_or_else(|| {
+                AppError::new(
+                    "no_member",
+                    "refresh pool records before replacing an untracked member",
+                )
+            })?;
+            ctx.out
+                .note(format_args!("recreating {} ({})", member, sandbox.id));
+            let up = crate::pool::recreate(&pool, local, wctx.bring_up_options(false))?;
+            sandbox = up.sandbox;
+            result = "recreated";
+            permanently_isolated = false;
         }
         let names = variable_names(&sandbox.environment, &envs, cache.project(&pool.project));
         let warning = if builder && sandbox.environment.warning(expected, latest).is_some() {

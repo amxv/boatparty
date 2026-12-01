@@ -362,6 +362,11 @@ fn sequence(
     }
     phases.lap("hydration");
 
+    super::inspection::check_paths(
+        &up.target,
+        &project.remote_checkout(),
+        &project.config().base.forbid,
+    )?;
     // 6. Stop.
     if let Some(mut beat) = heartbeat.take() {
         beat.stop();
@@ -410,7 +415,13 @@ fn sequence(
     };
     let value = record.to_value();
     pool.store.update(|state| {
-        state.project_mut(name).base = Some(value);
+        let slot = state.project_mut(name);
+        slot.base = Some(value);
+        slot.refresh_pid = None;
+        slot.last_refresh_error = None;
+        slot.refresh_message = None;
+        slot.refresh_at = None;
+        slot.refresh_started_at = None;
         Ok(())
     })?;
     Ok((
@@ -508,7 +519,11 @@ impl Drop for SeedSnapshot<'_> {
     }
 }
 
-fn verify_builder(pool: &Pool<'_>, member: &Member, sandbox: &Sandbox) -> Result<(), AppError> {
+pub(super) fn verify_builder(
+    pool: &Pool<'_>,
+    member: &Member,
+    sandbox: &Sandbox,
+) -> Result<(), AppError> {
     if pool.environment.is_some() || base::isolation::builder_environment(member).is_some() {
         base::isolation::verify(member, sandbox, pool.provider)
     } else {
@@ -560,6 +575,9 @@ fn wait_hydrated(
     loop {
         cancelled(interrupts)?;
         let sandbox = get(provider, id)?;
+        if let Some(reason) = sandbox.missing_restore_file() {
+            return Err(AppError::new("restore_stalled", reason));
+        }
         match sandbox.state {
             SandboxState::Running if sandbox.hydration.is_complete() => return Ok(()),
             SandboxState::Running | SandboxState::Starting => {}

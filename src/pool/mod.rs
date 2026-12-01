@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 pub use acquire::LeaseRequest;
 pub use bringup::{BringUp, Up, ensure_connected};
 
+pub use dedicated::recreate;
 pub use dedicated::{bring_up_builder, bring_up_gate, release_builder, warm_gate};
 
 use crate::account::ProjectSettings;
@@ -147,6 +148,7 @@ pub fn workspace_exists(workspace: &str) -> bool {
 /// One provider listing of a project's sandboxes.
 #[derive(Debug, Default)]
 struct Listed {
+    restoring: BTreeSet<String>,
     /// Provider id to "is running".
     running: BTreeMap<String, bool>,
     /// The ids with a machine (running or starting).
@@ -170,6 +172,8 @@ pub struct Pool<'a> {
     /// The boat environment new members attach to (`[sandbox] environment`).
     /// `None`: they get none of the account's secrets.
     pub environment: Option<String>,
+    pub warm_spare: bool,
+    pub selected_member: Option<String>,
     pub builder_seed: Option<String>,
     pub auto_refresh: bool,
 }
@@ -195,6 +199,8 @@ impl<'a> Pool<'a> {
             workspace,
             limits,
             environment: None,
+            warm_spare: false,
+            selected_member: None,
             builder_seed: None,
             auto_refresh: false,
         }
@@ -217,7 +223,11 @@ impl<'a> Pool<'a> {
             // Which members run matters to the choice only without an
             // affinity member, or under max_running; it costs a listing.
             let due = looked.is_none_or(|at| capped && at.elapsed() >= RUNNING_RECHECK);
-            if due && (capped || (listed.is_none() && self.needs_running(&workspace)?)) {
+            if due
+                && (self.warm_spare
+                    || capped
+                    || (listed.is_none() && self.needs_running(&workspace)?))
+            {
                 looked = Some(Instant::now());
                 listed = Some(self.running_members());
                 if self.limits.max_running.account.is_some() {
@@ -228,6 +238,7 @@ impl<'a> Pool<'a> {
             let empty = Listed::default();
             let seen = listed.as_ref().unwrap_or(&empty);
             let facts = Facts {
+                restoring: Some(&seen.restoring),
                 running: &seen.running,
                 exists: &workspace_exists,
                 active: seen.ok.then_some(&seen.active),
@@ -245,7 +256,13 @@ impl<'a> Pool<'a> {
                 now: system::now_ms(),
             };
             let outcome = self.store.update(|state| {
-                let mut outcome = acquire::acquire(state, &request, &facts);
+                let mut outcome = if self.warm_spare {
+                    acquire::spare(state, &request, &facts)?
+                } else if let Some(key) = &self.selected_member {
+                    acquire::selected(state, &request, &facts, key)?
+                } else {
+                    acquire::acquire(state, &request, &facts)
+                };
                 if let Outcome::Acquired { member, .. } = &mut outcome
                     && !member.bring_up_claimed_by_other()
                 {
@@ -365,6 +382,11 @@ impl<'a> Pool<'a> {
     fn running_members(&self) -> Listed {
         match self.provider.list_by_label(LABEL_PROJECT, &self.project) {
             Ok(listed) => Listed {
+                restoring: listed
+                    .iter()
+                    .filter(|s| s.state == SandboxState::Running && !s.hydration.is_complete())
+                    .map(|s| s.id.clone())
+                    .collect(),
                 running: listed
                     .iter()
                     .map(|sandbox| (sandbox.id.clone(), sandbox.state == SandboxState::Running))

@@ -164,6 +164,7 @@ pub struct Sync {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
+    pub timeout_seconds: Option<std::num::NonZeroU32>,
     pub ram_tmp: bool,
     pub state_dir: bool,
     #[serde(default)]
@@ -245,6 +246,8 @@ pub struct Gate {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Base {
+    #[serde(default)]
+    pub forbid: Vec<String>,
     #[serde(default)]
     pub auto_refresh: bool,
     pub max_commits_behind: Option<u64>,

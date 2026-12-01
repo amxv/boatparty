@@ -123,6 +123,7 @@ See [Sync and copy-back](/docs/sync-and-copy-back).
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `state_dir` | boolean | `false` | Set `state_dir = true` to create and export `BOATPARTY_STATE_DIR` for persistent scratch in steps, commands and shells |
+| `timeout_seconds` | positive integer | `3600` | Detached command deadline after preparation. Set `timeout_seconds = 7200` or pass `run --detach --timeout 7200` |
 | `ram_tmp` | bool | `true` | Give each command a private, in-memory `TMPDIR`, removed when it ends |
 | `script` | string | unset (the `node`, `pnpm` and `bun` presets set it) | The script runner for `boatparty run NAME` when `[commands]` has no NAME, for example `"npm run"` |
 | `git_identity` | bool | `true` | Commands commit as the local `user.name` and `user.email` |
@@ -197,7 +198,8 @@ Cache cleanup looks at matching cache directories up to four levels under each o
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `warm` | string | from the preset | Shell commands that build everything, run by `base build` after the steps |
-| `stale_inputs` | list of strings | from the preset | Files whose change makes the base stale |
+| `forbid` | list of strings | `[]` | Refuse to publish if any listed path exists on the builder. For example, `forbid = ["~/.aws/credentials"]` |
+| `stale_inputs` | list of strings | from the preset | Literal checkout paths. A project list replaces all preset inputs, including when empty. Status compares Git object IDs at the two commits |
 | `ref` | string | the default remote branch, else HEAD | The Git ref the base is built from |
 | `auto_refresh` | bool | `false` | Rebuild a stale base in the background after a new member is created from it |
 | `max_commits_behind` | integer | `50` | Commits behind `ref` that make the base stale |

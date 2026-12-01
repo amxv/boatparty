@@ -9,6 +9,7 @@ pub mod fetch;
 pub mod forward;
 pub mod gate;
 pub mod init;
+pub mod jobs;
 pub mod ledger;
 pub mod limits;
 pub mod log;
@@ -63,6 +64,28 @@ pub(crate) fn open_provider(ctx: &Context) -> Result<Box<dyn Provider>, AppError
     let loaded = load_account(ctx)?;
     let (key, _) = require_key(ctx)?;
     provider::connect(loaded.config.provider.api_url.as_deref(), key)
+}
+
+/// Diagnose SSH loss against the exact sandbox before any resume can obscure its state.
+pub(crate) fn stopped_under_command(
+    ctx: &Context,
+    member: &crate::state::Member,
+) -> Option<AppError> {
+    let id = member.id.as_deref()?;
+    let sandbox = open_provider(ctx).ok()?.get(id).ok()?;
+    matches!(
+        sandbox.state,
+        provider::SandboxState::Stopping | provider::SandboxState::Stopped
+    )
+    .then(|| {
+        AppError::new(
+            "sandbox_stopped",
+            format!(
+                "the sandbox stopped under the command ({} / {id}, state {})",
+                member.name, sandbox.state
+            ),
+        )
+    })
 }
 
 /// The runner on `member` over SSH, with the project's spec and the

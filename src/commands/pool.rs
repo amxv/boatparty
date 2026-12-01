@@ -21,8 +21,41 @@ use crate::system;
 pub fn run(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
     match &args.action {
         Some(PoolAction::Prune(prune_args)) => prune(ctx, prune_args),
+        Some(PoolAction::Warm) => warm(ctx),
         None => show(ctx, args),
     }
+}
+
+fn warm(ctx: &Context) -> Result<u8, AppError> {
+    let wctx = super::WorkspaceContext::open(ctx)?;
+    let mut pool = wctx.pool(ctx);
+    pool.warm_spare = true;
+    let up = pool.bring_up(
+        wctx.bring_up_options(true),
+        Some(&crate::pool::LeaseRequest::new(
+            crate::state::LeaseKind::Run,
+            "pool warm",
+        )),
+    )?;
+    crate::pool::lease::release(
+        &pool.store,
+        &pool.project,
+        &up.sandbox.id,
+        std::process::id(),
+        |_| {},
+    )?;
+    crate::pool::lease::spawn_idle_helper(&pool.project, &up.sandbox.id)?;
+    if ctx.out.is_json() {
+        ctx.out.document(
+            &json!({"ok":true,"project":pool.project,"member":up.member.name,"id":up.sandbox.id}),
+        );
+    } else {
+        ctx.out.text(format!(
+            "{} ({}) is warm and free for the next workspace",
+            up.member.name, up.sandbox.id
+        ));
+    }
+    Ok(0)
 }
 
 /// Every project this machine knows: registered or holding records.

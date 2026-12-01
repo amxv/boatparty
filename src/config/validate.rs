@@ -80,6 +80,13 @@ pub fn check(config: &Config, origins: &BTreeMap<String, Origin>) -> Result<(), 
     if let Some(command) = &config.gate.command {
         non_empty(command).map_err(|message| format!("{}: {message}", at("gate.command")))?;
     }
+    for file in &config.base.forbid {
+        non_empty(file).map_err(|message| format!("base.forbid: {message}"))?;
+        no_control(file, false).map_err(|message| format!("base.forbid: {message}"))?;
+        if file.starts_with('~') && !file.starts_with("~/") {
+            return Err("base.forbid: use ~/ for the sandbox home".into());
+        }
+    }
     for file in &config.base.stale_inputs {
         relative_path(file, false)
             .map_err(|message| format!("{}: {message}", at("base.stale_inputs")))?;

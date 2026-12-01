@@ -93,10 +93,11 @@ pub fn run(ctx: &Context, args: &ShellArgs) -> Result<u8, AppError> {
         args.command.join(" ")
     };
     let out = &ctx.out;
-    let ended = target_session(ctx, &label, args.gate, |held| {
+    let ended = target_session(ctx, &label, args.gate, args.member.as_deref(), |held| {
         let note = |message: &str| out.note(format_args!("{message}"));
         let prepared = prepare(held, &args.command, &note);
         exec(held.target, &prepared.line, args.command.is_empty())
+            .and_then(|code| diagnose(ctx, held, code))
     })?;
     let code = ended.value?;
     Ok(ended.interrupted.unwrap_or(code))
@@ -115,14 +116,18 @@ fn run_json(ctx: &Context, args: &ShellArgs) -> Result<u8, AppError> {
     }
     let began = std::time::Instant::now();
     let label = args.command.join(" ");
-    let ended = target_session(ctx, &label, args.gate, |held| {
+    let ended = target_session(ctx, &label, args.gate, args.member.as_deref(), |held| {
         let notes = std::cell::RefCell::new(Vec::new());
         let note = |message: &str| notes.borrow_mut().push(message.to_string());
         let prepared = prepare(held, &args.command, &note);
         for message in notes.into_inner() {
             stream.note(message);
         }
-        let code = exec_framed(held.target, &prepared.line, &mut stream)?;
+        let code = diagnose(
+            ctx,
+            held,
+            exec_framed(held.target, &prepared.line, &mut stream)?,
+        )?;
         Ok((
             code,
             held.project.to_string(),
@@ -166,6 +171,15 @@ fn run_json(ctx: &Context, args: &ShellArgs) -> Result<u8, AppError> {
     Ok(code)
 }
 
+fn diagnose(ctx: &Context, held: &Held<'_>, code: u8) -> Result<u8, AppError> {
+    if code == 255
+        && let Some(error) = super::stopped_under_command(ctx, held.member)
+    {
+        return Err(error);
+    }
+    Ok(code)
+}
+
 /// The plain remote command line, used when the runner cannot prepare the
 /// session: enter the checkout, then run `argv` (quoted word by word) or a
 /// login shell.
@@ -189,7 +203,11 @@ fn remote_words(argv: &[String]) -> String {
 }
 
 /// Run `argv` with its stdout and stderr framed into `stream`.
-fn exec_framed(target: &SshTarget, line: &str, stream: &mut Stream) -> Result<u8, AppError> {
+pub(super) fn exec_framed(
+    target: &SshTarget,
+    line: &str,
+    stream: &mut Stream,
+) -> Result<u8, AppError> {
     let mut child = target
         .ssh()
         .arg("-T")
@@ -245,7 +263,7 @@ fn exec_framed(target: &SshTarget, line: &str, stream: &mut Stream) -> Result<u8
     Ok(ssh_status(status))
 }
 
-fn exec(target: &SshTarget, line: &str, shell: bool) -> Result<u8, AppError> {
+pub(super) fn exec(target: &SshTarget, line: &str, shell: bool) -> Result<u8, AppError> {
     let interactive = shell && std::io::stdin().is_terminal();
     let mut command = target.ssh();
     command

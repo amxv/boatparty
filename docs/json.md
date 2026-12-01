@@ -289,7 +289,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
 
 ### Secrets and environment pins
 
-`names` lists variable names from the environment configuration. Member `delivery` is `withheld` for a credential-disabled pin, a verified isolated builder, or known no-env ancestry on a member expecting secrets, or `unverified`. Neither status nor apply reads variables or files inside the sandbox. For older pins, boatparty uses locally observed names for the last 32 versions of that environment. A null names field means names are unavailable for that pin. Apply reports current, upgraded or recreate per member. Run and serve result frames and status and pool member rows include a nullable `base_warning` describing an older, blank or unknown base when a current local base exists. Status and pool members have a nullable `environment_warning`. When the project has no configured environment, `env status` reports top-level `environment` and `version` as null. A member on the provider default retains its reported `environment` (`"base"`) and `version` (`1`), with `warning: null`. `env apply` reports `current` for that member.
+`names` lists variable names from the environment configuration. Member `delivery` is `withheld` for a credential-disabled pin, a verified isolated builder, or known no-env ancestry on a member expecting secrets, or `unverified`. Neither status nor apply reads variables or files inside the sandbox. For older pins, boatparty uses locally observed names for the last 32 versions of that environment. A null names field means names are unavailable for that pin. Apply reports current, upgraded, recreate or recreated per member. Run and serve result frames and status and pool member rows include a nullable `base_warning` describing an older, blank or unknown base when a current local base exists. Status and pool members have a nullable `environment_warning`. When the project has no configured environment, `env status` reports top-level `environment` and `version` as null. A member on the provider default retains its reported `environment` (`"base"`) and `version` (`1`), with `warning: null`. `env apply` reports `current` for that member.
 
 `secret set`, `env status` and `env apply` return a nullable `delivery_warning`. When the configured environment withholds secrets, it explains how to enable secrets-only delivery. The doctor check `secret_delivery` reports the condition and repair command in the current project.
 
@@ -340,6 +340,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
   "ok": true,
   "project": "app",
   "workspace": "/Users/me/code/app",
+  "jobs": [{"id":"0123456789abcdef0123456789abcdef","submitted_at":"2026-12-01T12:00:00Z","state":"running","exit_code":null,"timeout_seconds":3600}],
   "members": [
     {
       "name": "bp-app-1",
@@ -376,6 +377,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
     "present": true,
     "refreshing": false,
     "last_refresh_error": null,
+    "refresh_detail": null,
     "snapshot": "bp-app",
     "commit": "20f65ed9efbe2f0d39788951ecc73c53c3544a8a",
     "built_at": "2026-11-15T08:00:00Z",
@@ -833,7 +835,7 @@ A gate streams stdout, stderr and events like `run`. Its result names the exact 
 
 ### base status
 
-`refreshing` indicates a live automatic refresh helper. `last_refresh_error` is its last failure code or `null`. These fields also appear in the `base` object of `status`.
+`refreshing` indicates a live automatic refresh helper. `last_refresh_error` is its last failure code or `null`. `refresh_detail` gives the UTC timestamp, trigger and underlying message for 24 hours or until a successful build. These fields also appear in the `base` object of `status`.
 
 `base` is the record as in `base build` (`null` without one). `saved` is the saved snapshot at the provider; `staleness` compares the base with its ref now (`behind` in commits, `inputs_changed` lists changed `stale_inputs`); `allowance` is the account's saved-snapshot allowance.
 
@@ -861,7 +863,9 @@ A gate streams stdout, stderr and events like `run`. Its result names the exact 
   "saved": { "name": "bp-app", "status": "ready", "error": null, "size_bytes": 16777216, "created_at": "2026-11-15T08:00:00Z", "source_id": "bx_b" },
   "refreshing": false,
   "last_refresh_error": null,
+  "refresh_detail": null,
   "staleness": {
+    "inputs": [{"path":"Cargo.lock","base":null,"current":"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"}],
     "age_ms": 3600000,
     "ref": "refs/remotes/origin/main",
     "ref_commit": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
@@ -1029,6 +1033,8 @@ Every failure of boatparty itself exits 125 with one of these codes. Codes are s
 | `ssh` | Setting up SSH (key, config, upload) failed |
 | `connection` | The connection to the sandbox or to the API failed (for commands: ssh exit 255 without a result) |
 | `sync_failed` | The working tree could not be mirrored |
+| `sandbox_stopped` | The provider confirmed that the sandbox stopped under the command |
+| `no_job` | No such detached job in the current project |
 | `run_failed` | The runner ended without reporting the command's result |
 | `fetch_failed` | `fetch` could not copy the path back |
 | `port_in_use` | A local port a forward needs is taken |
@@ -1049,3 +1055,10 @@ Every failure of boatparty itself exits 125 with one of these codes. Codes are s
 | `provider_busy`, `not_running`, `conflict` | The sandbox is restoring or securing, has no running machine, or is in a conflicting state |
 | `unauthorized`, `key_scope_forbidden`, `forbidden` | The key is invalid or expired, lacks an action, or the request is refused |
 | `invalid_request`, `too_large`, `provider_error`, `invalid_response`, `provider_unknown_error` | The provider rejected the request, failed, answered unreadably, or returned an unknown error code |
+
+
+### Detached jobs and explicit preparation
+
+`run --detach` returns one document with `ok`, `job` (32 hex digits) and `timeout_seconds`. `jobs` returns `ok`, `project` and the same `jobs` array as `status`. A job state is `running`, `finished` or `lost`. Only a finished job has an exit code. `logs` and `wait` emit stdout frames and a final result frame with `ok`, `job`, `state` and nullable `exit_code`.
+
+`pool warm` returns `ok`, `project`, `member` (name) and `id` (sandbox ID). `base shell -- COMMAND` emits stdout and stderr frames plus the final result frame with `ok`, `kind` (`base shell`), `member` (builder name) and `exit_code`.

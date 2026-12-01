@@ -55,6 +55,9 @@ impl StallWatch {
         now: Instant,
         limit: Duration,
     ) -> Option<String> {
+        if let Some(reason) = sandbox.missing_restore_file() {
+            return Some(reason.into());
+        }
         let percent = match sandbox.hydration {
             crate::provider::Hydration::InProgress { percent } => percent,
             _ => None,
@@ -238,7 +241,7 @@ pub struct Heartbeat {
 impl Heartbeat {
     /// Run the extender `make` builds (in the heartbeat's own thread) now and
     /// then every `interval`.
-    pub fn start<F: FnMut()>(
+    pub fn start<F: FnMut() -> bool>(
         interval: Duration,
         make: impl FnOnce() -> F + Send + 'static,
     ) -> Self {
@@ -246,8 +249,12 @@ impl Heartbeat {
         std::thread::spawn(move || {
             let mut extend = make();
             loop {
-                extend();
-                match stopped.recv_timeout(interval) {
+                let delay = if extend() {
+                    interval
+                } else {
+                    interval.min(Duration::from_secs(2))
+                };
+                match stopped.recv_timeout(delay) {
                     Err(RecvTimeoutError::Timeout) => continue,
                     _ => break,
                 }
@@ -270,16 +277,19 @@ impl Heartbeat {
                     provider = open_provider(&paths).ok();
                 }
                 let Some(provider) = provider.as_deref() else {
-                    return;
+                    return false;
                 };
-                if let Err(error) = provider.set_ttl(&id, times.lease_seconds)
-                    && !warned
-                {
-                    warned = true;
-                    eprintln!(
-                        "boatparty: warning: could not push the auto-stop deadline of {id} forward: {error}"
-                    );
+                if let Err(error) = provider.set_ttl(&id, times.lease_seconds) {
+                    if !warned {
+                        warned = true;
+                        eprintln!(
+                            "boatparty: warning: could not push the auto-stop deadline of {id} forward: {error}"
+                        );
+                    }
+                    return false;
                 }
+                warned = false;
+                true
             }
         })
     }
@@ -478,11 +488,28 @@ mod tests {
     }
 
     #[test]
+    fn archive_omissions_bypass_the_no_progress_window() {
+        let now = Instant::now();
+        let mut sandbox = restoring(Some(99), true);
+        sandbox.health_reason=Some("hydration stuck: path absent after the archive stream; retry: not placeable from the index".into());
+        assert!(
+            StallWatch::default()
+                .look(&sandbox, now, STALL_LIMIT)
+                .is_some()
+        );
+        sandbox.hydration = crate::provider::Hydration::Complete;
+        assert!(sandbox.missing_restore_file().is_none());
+    }
+
+    #[test]
     fn a_member_in_use_keeps_being_extended_until_its_user_lets_go() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&calls);
         let mut heartbeat = Heartbeat::start(Duration::from_millis(60), move || {
-            move || recorded.lock().unwrap().push(("bx_test", 900))
+            move || {
+                recorded.lock().unwrap().push(("bx_test", 900));
+                true
+            }
         });
         std::thread::sleep(Duration::from_millis(20));
         // At least the immediate push; a slow machine may already have

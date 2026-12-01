@@ -212,6 +212,11 @@ fn presets_compose_stack_lists_and_allow_explicit_project_overrides() {
         .config;
     assert_eq!(config.base.warm.as_deref(), Some("custom"));
     assert!(config.base.stale_inputs.is_empty());
+    let explicit = scratch
+        .resolve(&file(&presets, "[base]\nstale_inputs=['project-tool']"))
+        .unwrap()
+        .config;
+    assert_eq!(explicit.base.stale_inputs, ["project-tool"]);
     assert_eq!(config.build.output_dirs, ["own"]);
     assert!(config.build.cache_dirs.is_empty());
 }

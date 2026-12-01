@@ -55,7 +55,7 @@ mode_detach() {
       print $done (-s "$dir/out"), " ", (-s "$dir/err"), "\n";
       close $done or die;
       rename "$dir/ended.tmp", "$dir/ended" or die;
-    ' "$job" "$nonce" "${BOATPARTY_RUNNER_REATTACH_SECS:-600}" bash "$0" supervise "$project" "$@" < <(
+    ' "$job" "$nonce" "${BOATPARTY_RUNNER_REATTACH_SECS:-${11:-600}}" bash "$0" supervise "$project" "$@" < <(
       for line in "git-name $cred_name" "git-email $cred_email" "github-token $cred_token"; do
         [[ "$line" == *' ' ]] || printf '%s\n' "$line"
       done

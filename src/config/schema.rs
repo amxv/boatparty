@@ -46,6 +46,7 @@ pub const SYNC: &[Field] = &[
 ];
 
 pub const RUN: &[Field] = &[
+    field("timeout_seconds", Kind::Int),
     field("ram_tmp", Kind::Bool),
     field("state_dir", Kind::Bool),
     field("env", Kind::StrMap),
@@ -87,6 +88,7 @@ pub const BUILD: &[Field] = &[
 ];
 
 pub const BASE: &[Field] = &[
+    field("forbid", Kind::StrList),
     field("auto_refresh", Kind::Bool),
     field("max_commits_behind", Kind::Int),
     field("max_age_hours", Kind::Int),

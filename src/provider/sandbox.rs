@@ -103,6 +103,21 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
+    /// A completed restore stream cannot supply a file that its archive omitted.
+    pub fn missing_restore_file(&self) -> Option<&str> {
+        if self.hydration.is_complete() {
+            return None;
+        }
+        [self.health_reason.as_deref(), self.error.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|reason| {
+                let message = reason.to_ascii_lowercase();
+                message.contains("absent after the archive stream")
+                    || message.contains("not found in archive")
+            })
+    }
+
     pub fn condition(&self) -> String {
         format!(
             "{} state {}, health {}{}",

@@ -1,6 +1,7 @@
 //! `boatparty base build|status|rm`: the project's base snapshot.
 
 pub mod build;
+mod inspection;
 pub mod refresh;
 
 use std::path::Path;
@@ -27,8 +28,9 @@ use build::{phases_json, round, short};
 
 pub fn run(ctx: &Context, args: &BaseArgs) -> Result<u8, AppError> {
     match &args.action {
+        BaseAction::Shell { command } => inspection::shell(ctx, command),
         BaseAction::Build { from } => run_build(ctx, from.as_deref()),
-        BaseAction::Status => status(ctx),
+        BaseAction::Status { why } => status(ctx, *why),
         BaseAction::Rm(args) => rm(ctx, args),
     }
 }
@@ -125,13 +127,14 @@ fn recorded(
     ))
 }
 
-fn status(ctx: &Context) -> Result<u8, AppError> {
+fn status(ctx: &Context, why: bool) -> Result<u8, AppError> {
     let workspace = Workspace::current()?;
     let project = workspace.load_project(&ctx.paths)?;
     let name = project.name();
     let snapshot_name = base::snapshot_name(name);
     let (record, builder) = recorded(ctx, name)?;
-    let (refreshing, last_refresh_error) = refresh::status(ctx, name)?;
+    let (refreshing, last_refresh_error, refresh_detail) =
+        refresh::status(ctx, name, project.config().base.auto_refresh)?;
     let staleness = record
         .as_ref()
         .map(|record| assess(&project, &workspace.root, record))
@@ -157,6 +160,7 @@ fn status(ctx: &Context) -> Result<u8, AppError> {
             "stale": staleness.as_ref().map(|staleness| staleness.stale),
             "refreshing": refreshing,
             "last_refresh_error": last_refresh_error,
+            "refresh_detail": refresh_detail,
             "allowance": allowance.as_ref().map(allowance_json),
             "builder": builder.as_ref().map(|builder| json!({
                 "name": builder.name,
@@ -165,7 +169,7 @@ fn status(ctx: &Context) -> Result<u8, AppError> {
         }));
         return Ok(0);
     }
-    refresh::print(ctx, refreshing, last_refresh_error.as_deref());
+    refresh::print(ctx, refreshing, refresh_detail.as_deref());
     let Some(record) = &record else {
         ctx.out.text(format_args!("project {name} has no base"));
         if let Some(saved) = &saved {
@@ -216,6 +220,16 @@ fn status(ctx: &Context) -> Result<u8, AppError> {
         Some(_) => {}
     }
     if let Some(staleness) = &staleness {
+        if why && let Some(inputs) = &staleness.inputs {
+            for input in inputs {
+                ctx.out.text(format_args!(
+                    "{}: {} -> {}",
+                    input.path,
+                    input.base.as_deref().unwrap_or("absent"),
+                    input.current.as_deref().unwrap_or("absent")
+                ));
+            }
+        }
         let behind = match staleness.behind {
             Some(behind) => format!(
                 "{behind} commits behind {}",

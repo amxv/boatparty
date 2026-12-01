@@ -742,6 +742,36 @@ fn base_status_reports_freshness_and_rm_removes_snapshot_record_and_builder() {
     assert_eq!(report["allowance"]["included"], 10);
 
     setup.cmd(&boat).args(["base", "build"]).assert().success();
+    // A chmod produces a Git diff but the blob object is unchanged. Also
+    // move the default remote HEAD while leaving the recorded ref in place.
+    git(&setup.repo(), &["update-index", "--chmod=+x", "deps.lock"]);
+    git(&setup.repo(), &["commit", "-qm", "mode only"]);
+    git(
+        &setup.repo(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    git(
+        &setup.repo(),
+        &["update-ref", "refs/remotes/origin/other", "HEAD~2"],
+    );
+    git(
+        &setup.repo(),
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/other",
+        ],
+    );
+    let output = setup
+        .cmd(&boat)
+        .args(["--json", "base", "status", "--why"])
+        .output()
+        .unwrap();
+    let status = json_of(&output.stdout);
+    assert_eq!(status["staleness"]["inputs_changed"], json!([]));
+    let input = &status["staleness"]["inputs"][0];
+    assert!(input["base"].is_string());
+    assert_eq!(input["base"], input["current"]);
     // Two commits on the base ref, one of them changing a stale input.
     fs::write(setup.repo().join("deps.lock"), "v2\n").unwrap();
     git(&setup.repo(), &["commit", "-qam", "bump"]);
@@ -764,7 +794,7 @@ fn base_status_reports_freshness_and_rm_removes_snapshot_record_and_builder() {
     let report = json_of(&output.stdout);
     assert_shape("base status", &report);
     assert_eq!(report["saved"]["status"], "ready");
-    assert_eq!(report["staleness"]["behind"], 2);
+    assert_eq!(report["staleness"]["behind"], 3);
     assert_eq!(report["staleness"]["inputs_changed"], json!(["deps.lock"]));
     assert_eq!(report["stale"], true);
     assert_eq!(report["builder"]["name"], "bp-app-builder");
@@ -1053,6 +1083,30 @@ fn stale_base_refresh_runs_detached_once_and_reports_failures() {
     assert_eq!(world.lock().unwrap().generations["bp-app"], 1);
     let log = fs::read_to_string(setup.home().join("state/base-refresh-app.log")).unwrap();
     assert_eq!(log.lines().count(), 2, "{log}");
+    let output = setup
+        .cmd(&boat)
+        .args(["--json", "base", "status"])
+        .output()
+        .unwrap();
+    let detail = json_of(&output.stdout)["refresh_detail"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        detail.contains("after a new member") && detail.contains("exit 6"),
+        "{detail}"
+    );
+    let cfg = setup.repo().join("boatparty.toml");
+    let text = fs::read_to_string(&cfg)
+        .unwrap()
+        .replace("auto_refresh = true", "auto_refresh = false");
+    fs::write(&cfg, text).unwrap();
+    let output = setup
+        .cmd(&boat)
+        .args(["--json", "base", "status"])
+        .output()
+        .unwrap();
+    assert!(json_of(&output.stdout)["last_refresh_error"].is_null());
 }
 
 #[test]

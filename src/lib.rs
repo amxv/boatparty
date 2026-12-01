@@ -59,6 +59,8 @@ pub fn run() -> ExitCode {
     let streaming = matches!(
         cli.command,
         Command::Run(_)
+            | Command::Wait { .. }
+            | Command::Logs { .. }
             | Command::Gate(_)
             | Command::Serve(_)
             | Command::Pipe(_)
@@ -99,6 +101,12 @@ fn dispatch(cli: Cli, out: Output) -> Result<u8, AppError> {
         Command::Gate(args) => commands::gate::run(&ctx, &args),
         Command::RefreshBase { project, built_at } => {
             commands::base::refresh::run(&ctx, &project, built_at)
+        }
+        Command::Jobs => commands::jobs::list(&ctx),
+        Command::Wait { job } => commands::jobs::read(&ctx, &job, true, true),
+        Command::Logs { job, follow } => commands::jobs::read(&ctx, &job, follow, false),
+        Command::JobWorker { project, job, line } => {
+            commands::jobs::worker(&ctx, &project, &job, &line)
         }
         Command::Run(args) => commands::run::run(&ctx, &args),
         Command::Service { action, name } => {

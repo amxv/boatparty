@@ -20,6 +20,9 @@ pub enum EnvAction {
         member: Option<String>,
         #[arg(long)]
         all: bool,
+        /// Replace selected incompatible members, discarding their sandbox-only files.
+        #[arg(long)]
+        recreate: bool,
     },
 }
 
@@ -61,6 +64,23 @@ pub enum Command {
     /// Sync, run one command in the sandbox's checkout, stream its output, and
     /// apply its file changes back; exits with the command's status.
     Run(RunArgs),
+    /// List this project’s detached jobs.
+    Jobs,
+    /// Wait for a detached job and print its final 64 KiB of output.
+    Wait { job: String },
+    /// Read the merged output of a detached job.
+    Logs {
+        job: String,
+        #[arg(short, long)]
+        follow: bool,
+    },
+    #[command(hide = true)]
+    JobWorker {
+        project: String,
+        job: String,
+        #[arg(last = true, required = true)]
+        line: Vec<String>,
+    },
     /// Run checks on a committed revision using the project's exclusive gate member.
     Gate(GateArgs),
     #[command(hide = true)]
@@ -185,6 +205,15 @@ pub enum Command {
                   newline-delimited frames: stdout, stderr and event frames, then one result frame."
 )]
 pub struct RunArgs {
+    /// Submit a finite job that survives closing this terminal.
+    #[arg(long)]
+    pub detach: bool,
+    /// Detached command timeout in seconds (default 3600 or [run] timeout_seconds).
+    #[arg(long, requires = "detach")]
+    pub timeout: Option<std::num::NonZeroU32>,
+    /// Use this pool member for this invocation. Refused if another workspace holds it.
+    #[arg(long)]
+    pub member: Option<String>,
     /// Run this shell line as given instead of a quoted argument list.
     #[arg(long, value_name = "LINE", conflicts_with = "command")]
     pub sh: Option<String>,
@@ -251,6 +280,9 @@ pub struct GateArgs {
                   `run`."
 )]
 pub struct ServeArgs {
+    /// Use this pool member for this invocation. Refused if another workspace holds it.
+    #[arg(long)]
+    pub member: Option<String>,
     /// Run in the sandbox desktop session. Without --ready-port, signal ready on its first visible window.
     #[arg(long)]
     pub desktop: bool,
@@ -299,6 +331,9 @@ impl ServeArgs {
     /// The command, in the shape `run` takes it.
     pub fn command_args(&self) -> RunArgs {
         RunArgs {
+            detach: false,
+            timeout: None,
+            member: self.member.clone(),
             sh: self.sh.clone(),
             words: self.words.clone(),
             command: self.command.clone(),
@@ -525,6 +560,9 @@ pub struct InitArgs {
                   Each word after -- is quoted, so `boatparty shell -- sh -c 'a | b'` runs exactly that."
 )]
 pub struct ShellArgs {
+    /// Use this pool member for this invocation. Refused if another workspace holds it.
+    #[arg(long, conflicts_with = "gate")]
+    pub member: Option<String>,
     /// Use the project's exclusive gate member.
     #[arg(long)]
     pub gate: bool,
@@ -589,6 +627,8 @@ pub struct PoolArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum PoolAction {
+    /// Prepare one fully restored, unassigned member for the next workspace.
+    Warm,
     /// Delete stopped sandboxes that no workspace needs.
     Prune(PruneArgs),
 }
@@ -653,6 +693,11 @@ pub struct BaseArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum BaseAction {
+    /// Open the isolated builder checkout without saving a new base.
+    Shell {
+        #[arg(last = true, value_name = "COMMAND")]
+        command: Vec<String>,
+    },
     /// Build the base: warm the builder sandbox at the base ref and save it.
     #[command(
         after_help = "Brings up the project's builder sandbox (bp-<project>-builder: never \
@@ -674,7 +719,11 @@ pub enum BaseAction {
     },
     /// Show the base: its commit, age, commits behind its ref, changed
     /// stale inputs, size, and the account's saved-snapshot allowance.
-    Status,
+    Status {
+        /// Show the Git object ID at each end for every configured input.
+        #[arg(long)]
+        why: bool,
+    },
     /// Delete the base's saved snapshot, its record and the builder sandbox.
     Rm(BaseRmArgs),
 }

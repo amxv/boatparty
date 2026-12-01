@@ -195,6 +195,12 @@ pub fn gate_command(
     )
 }
 
+#[derive(Clone, Copy)]
+pub struct Reconnect<'a> {
+    pub repair: &'a dyn Fn() -> Result<bool, AppError>,
+    pub window: std::time::Duration,
+}
+
 /// A CLI run has a bounded disconnected lifetime and can resume its stream.
 pub fn detached_command(
     host: &dyn RunnerHost,
@@ -203,7 +209,7 @@ pub fn detached_command(
     credentials: &RunCredentials,
     sink: &mut dyn Sink,
     cancel: &dyn CancelProbe,
-    reconnect: &dyn Fn() -> Result<bool, AppError>,
+    reconnect: Reconnect<'_>,
 ) -> Result<RunOutcome, AppError> {
     run_input(
         host,
@@ -430,7 +436,7 @@ struct RunInput<'a> {
     command: &'a str,
     credentials: &'a RunCredentials,
     kind: RunKind,
-    reconnect: Option<&'a dyn Fn() -> Result<bool, AppError>>,
+    reconnect: Option<Reconnect<'a>>,
 }
 
 /// Which runner mode carries the command.
@@ -757,6 +763,9 @@ fn attempt(
             if options.desktop {
                 args.push("desktop".into());
             }
+        }
+        if let Some(reconnect) = run.reconnect {
+            args.extend(["-".into(), reconnect.window.as_secs().to_string()]);
         }
         header = run.credentials.header();
     }

@@ -244,6 +244,9 @@ pub(super) fn wait_restore(
         if sandbox.hydration.is_complete() {
             return Ok((sandbox, began.elapsed()));
         }
+        if let Some(reason) = sandbox.missing_restore_file() {
+            return Err(AppError::new("restore_stalled", reason));
+        }
         let percent = match sandbox.hydration {
             Hydration::InProgress { percent } => percent,
             _ => None,

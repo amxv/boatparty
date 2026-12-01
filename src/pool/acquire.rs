@@ -94,6 +94,7 @@ pub enum Outcome {
 
 /// What the caller knows about the world outside the state file.
 pub struct Facts<'a> {
+    pub restoring: Option<&'a BTreeSet<String>>,
     /// Provider id to "is running", from one listing.
     pub running: &'a BTreeMap<String, bool>,
     /// Whether a workspace directory exists.
@@ -109,6 +110,7 @@ impl<'a> Facts<'a> {
     /// Facts with no running information (nothing listed or fetched).
     pub fn local(running: &'a BTreeMap<String, bool>, exists: &'a dyn Fn(&str) -> bool) -> Self {
         Self {
+            restoring: None,
             running,
             exists,
             active: None,
@@ -146,7 +148,15 @@ pub(super) fn has_room(caps: RunningCaps, count: RunningCount) -> bool {
     fits(caps.project, count.project) && fits(caps.account, count.account)
 }
 
-fn running_of(member: &Member, running: &BTreeMap<String, bool>) -> Running {
+fn running_of(member: &Member, facts: &Facts) -> Running {
+    let running = facts.running;
+    if member
+        .id
+        .as_ref()
+        .is_some_and(|id| facts.restoring.is_some_and(|ids| ids.contains(id)))
+    {
+        return Running::Restoring;
+    }
     match member.id.as_ref().and_then(|id| running.get(id)) {
         Some(true) => Running::Yes,
         Some(false) => Running::No,
@@ -168,7 +178,7 @@ pub fn acquire(state: &mut State, request: &Request<'_>, facts: &Facts<'_>) -> O
                 key: &member.create_key,
                 affinity: member.affinity.as_deref(),
                 busy: member.busy(),
-                running: running_of(member, facts.running),
+                running: running_of(member, facts),
                 workspace_exists: member
                     .affinity
                     .as_deref()
@@ -255,6 +265,105 @@ pub fn acquire(state: &mut State, request: &Request<'_>, facts: &Facts<'_>) -> O
         member: Box::new(member.clone()),
         how,
     }
+}
+
+/// Prepare a spare without taking an assigned member or displacing an affinity.
+pub(super) fn spare(
+    state: &mut State,
+    req: &Request<'_>,
+    facts: &Facts<'_>,
+) -> Result<Outcome, AppError> {
+    let pool = state.project_mut(req.project);
+    let existing = pool
+        .members
+        .iter()
+        .filter(|m| m.role == Role::Pool && m.affinity.is_none() && !m.busy())
+        .min_by_key(|m| running_of(m, facts));
+    if let Some(member) = existing {
+        let name = member.name.clone();
+        return selected(state, req, facts, &name);
+    }
+    if pool
+        .members
+        .iter()
+        .filter(|m| m.role != Role::Builder)
+        .count()
+        >= req.limits.max_sandboxes as usize
+    {
+        return Err(AppError::new(
+            "pool_exhausted",
+            "no free member or sandbox slot for a spare",
+        ));
+    }
+    let name = pool.next_member_name(req.project);
+    pool.members
+        .push(new_member(name.clone(), req.new_key.into(), None, req.now));
+    let mut outcome = selected(state, req, facts, &name)?;
+    if let Outcome::Acquired { how, .. } = &mut outcome {
+        *how = How::Created;
+    }
+    Ok(outcome)
+}
+
+/// Lease the named member without moving either workspace's affinity.
+pub(super) fn selected(
+    state: &mut State,
+    req: &Request<'_>,
+    facts: &Facts<'_>,
+    key: &str,
+) -> Result<Outcome, AppError> {
+    let pool = state.project_mut(req.project);
+    let running = count_running(pool, facts);
+    let member = pool
+        .members
+        .iter_mut()
+        .find(|m| m.role == Role::Pool && (m.name == key || m.id.as_deref() == Some(key)))
+        .ok_or_else(|| {
+            AppError::new(
+                "no_member",
+                format!("no pool member {key} in {}", req.project),
+            )
+        })?;
+    if let Some(owner) = &member.affinity
+        && owner != req.workspace
+    {
+        return Err(AppError::new(
+            "member_in_use",
+            format!("{} belongs to workspace {owner}", member.name),
+        ));
+    }
+    if member.bring_up_claimed_by_other() || member.live_leases().any(|l| l.pid != req.pid) {
+        return Err(in_use(member, "use"));
+    }
+    if !running_of(member, facts).active()
+        && req.max_running.any()
+        && ((req.max_running.project.is_some() && running.project.is_none())
+            || (req.max_running.account.is_some() && running.account.is_none())
+            || !has_room(req.max_running, running))
+    {
+        return Err(AppError::new(
+            "pool_exhausted",
+            "no verified running slot for the selected member",
+        ));
+    }
+    if let Some(lease) = req.lease {
+        member
+            .leases
+            .retain(|l| system::pid_alive(l.pid) && l.pid != req.pid);
+        member.leases.push(Lease {
+            pid: req.pid,
+            kind: lease.kind,
+            label: lease.label.clone(),
+            started_at: req.now,
+            workspace: Some(req.workspace.into()),
+            service: None,
+        });
+    }
+    member.last_used_at = req.now;
+    Ok(Outcome::Acquired {
+        member: Box::new(member.clone()),
+        how: How::Affinity,
+    })
 }
 
 fn in_use(member: &Member, action: &str) -> AppError {
@@ -719,6 +828,7 @@ mod tests {
             account: None,
         };
         let facts = Facts {
+            restoring: None,
             running: &running,
             exists: &exists,
             active: Some(&active),
@@ -746,6 +856,7 @@ mod tests {
             account: Some(3),
         };
         let facts = Facts {
+            restoring: None,
             running: &running,
             exists: &exists,
             active: Some(&active),

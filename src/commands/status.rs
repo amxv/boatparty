@@ -93,16 +93,20 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
         rows.push((member, sandbox, warning));
     }
     let untracked: Vec<Sandbox> = by_id.into_values().collect();
-    let (refreshing, last_refresh_error) = super::base::refresh::status(ctx, &project)?;
+    let (refreshing, last_refresh_error, refresh_detail) =
+        super::base::refresh::status(ctx, &project, wctx.project.config().base.auto_refresh)?;
     let (mut base, base_note) = super::base::summary(ctx, &wctx.project, &wctx.workspace.root);
 
+    let jobs = super::jobs::rows(ctx, &project)?;
     if ctx.out.is_json() {
         base["refreshing"] = json!(refreshing);
+        base["refresh_detail"] = json!(refresh_detail);
         base["last_refresh_error"] = json!(last_refresh_error);
         ctx.out.document(&json!({
             "ok": true,
             "project": project,
             "workspace": workspace,
+            "jobs":jobs,
             "members": rows
                 .iter()
                 .map(|(member, sandbox, warning)| {
@@ -124,6 +128,7 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
     }
 
     ctx.out.text(format_args!("project {project}"));
+    super::jobs::print(ctx, &jobs);
     if rows.is_empty() {
         ctx.out
             .text("no sandboxes; start one with `boatparty start`");
@@ -201,7 +206,7 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
             sandbox.state
         ));
     }
-    super::base::refresh::print(ctx, refreshing, last_refresh_error.as_deref());
+    super::base::refresh::print(ctx, refreshing, refresh_detail.as_deref());
     if let Some(note) = base_note {
         ctx.out.text(note);
     }

@@ -63,6 +63,12 @@ pub struct ProjectState {
     pub refresh_pid: Option<u32>,
     #[serde(default)]
     pub last_refresh_error: Option<String>,
+    #[serde(default)]
+    pub refresh_at: Option<u64>,
+    #[serde(default)]
+    pub refresh_started_at: Option<u64>,
+    #[serde(default)]
+    pub refresh_message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vm_notice_day: Option<u64>,
     #[serde(flatten)]

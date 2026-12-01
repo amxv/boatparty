@@ -6,6 +6,95 @@ use crate::state::{BringingUp, Lease, LeaseKind, Member, Role};
 use crate::transport::ssh::SshTarget;
 use crate::{error::AppError, system};
 
+/// Replace only the reviewed disk. Hold a claim through deletion and
+/// creation, preserving the lane (or gate) that owns the logical member.
+pub fn recreate(pool: &Pool<'_>, expected: &Member, options: BringUp) -> Result<Up, AppError> {
+    if expected.role == Role::Builder {
+        return Err(AppError::new(
+            "base_build_failed",
+            "replace a legacy builder with base rm and base build",
+        ));
+    }
+    let id = expected
+        .id
+        .as_deref()
+        .ok_or_else(|| AppError::new("no_member", "no sandbox to replace"))?;
+    if let Some(error) = pool.start_gate().refused_today() {
+        return Err(error);
+    }
+    let now = system::now_ms();
+    let pid = std::process::id();
+    let caps = pool.limits.max_running;
+    let listed = if caps.any() {
+        pool.running_members()
+    } else {
+        super::Listed::default()
+    };
+    let account_running = caps
+        .account
+        .and_then(|_| crate::starts::refresh(&pool.store, pool.provider))
+        .map(|c| c.running);
+    let key = system::uuid_v4()?;
+    pool.store.update(|s| {
+        let slot = s.project_mut(&pool.project);
+        if caps.any() && !listed.active.contains(id) {
+            let facts = Facts {
+                restoring: None,
+                running: &listed.running,
+                exists: &super::workspace_exists,
+                active: listed.ok.then_some(&listed.active),
+                account_running,
+            };
+            let count = count_running(slot, &facts);
+            if (caps.project.is_some() && !listed.ok)
+                || (caps.account.is_some() && account_running.is_none())
+                || !has_room(caps, count)
+            {
+                return Err(pool.running_full(count));
+            }
+        }
+        let member = slot
+            .find_mut_by_key(&expected.create_key)
+            .filter(|m| m.id == expected.id)
+            .ok_or_else(|| AppError::new("no_member", "the selected member has already changed"))?;
+        if member.busy() {
+            return Err(AppError::new(
+                "member_in_use",
+                format!("{} is in use", member.name),
+            ));
+        }
+        member.bringing_up = Some(BringingUp::new(pid, now));
+        Ok(())
+    })?;
+    let result = (|| {
+        super::remove::delete_sandbox(pool.paths, pool.provider, pool.out, &expected.name, id)?;
+        let member = pool.modify(expected, |m| {
+            let mut next = new_member(m.name.clone(), key, m.affinity.clone(), now);
+            next.role = m.role;
+            next.bringing_up = m.bringing_up.clone();
+            *m = next;
+        })?;
+        let up = claimed(pool, member, true, options)?;
+        super::lease::spawn_idle_helper(&pool.project, &up.sandbox.id)?;
+        Ok(up)
+    })();
+    if result.is_err() {
+        pool.store.update(|s| {
+            if let Some(m) = s
+                .project_mut(&pool.project)
+                .members
+                .iter_mut()
+                .find(|m| m.name == expected.name)
+                && m.bringing_up.as_ref().is_some_and(|claim| claim.pid == pid)
+            {
+                m.bringing_up = None;
+            }
+            Ok(())
+        })?;
+    }
+    result
+}
+
 /// Bring the project's builder up for a base build, creating its record
 /// (role `builder`, no affinity) on first use. This process holds it with
 /// a lease until the build releases it; another live build is refused.
@@ -31,6 +120,7 @@ fn bring_up_dedicated(pool: &Pool<'_>, options: BringUp, role: Role) -> Result<U
         .and_then(|_| crate::starts::refresh(&pool.store, pool.provider))
         .map(|cache| cache.running);
     let facts = Facts {
+        restoring: None,
         running: &listed.running,
         exists: &super::workspace_exists,
         active: listed.ok.then_some(&listed.active),

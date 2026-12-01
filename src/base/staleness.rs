@@ -15,7 +15,15 @@ pub const STALE_COMMITS: u64 = 50;
 pub const STALE_AGE_MS: u64 = 7 * 24 * 3_600_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Input {
+    pub path: String,
+    pub base: Option<String>,
+    pub current: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Staleness {
+    pub inputs: Option<Vec<Input>>,
     pub age_ms: u64,
     /// The base ref now (full name) and the commit it points at, when it
     /// resolves.
@@ -40,15 +48,26 @@ pub fn assess(
     now: u64,
 ) -> Staleness {
     let age_ms = now.saturating_sub(base.built_at);
-    let current = reference::resolve(info, settings.git_ref.as_deref()).ok();
+    let current = reference::resolve(
+        info,
+        settings.git_ref.as_deref().or(base.git_ref.as_deref()),
+    )
+    .ok();
     let have_base = reference::commit_of(info, &base.commit).is_some();
-    let (behind, inputs_changed) = match (&current, have_base) {
+    let (behind, inputs) = match (&current, have_base) {
         (Some(current), true) => (
             count(info, &format!("{}..{}", base.commit, current.commit)),
             changed(info, &base.commit, &current.commit, &settings.stale_inputs),
         ),
         _ => (None, None),
     };
+    let inputs_changed: Option<Vec<String>> = inputs.as_ref().map(|items| {
+        items
+            .iter()
+            .filter(|item| item.base != item.current)
+            .map(|item| item.path.clone())
+            .collect()
+    });
     let reasons = reasons(
         age_ms,
         behind,
@@ -58,6 +77,7 @@ pub fn assess(
         settings,
     );
     Staleness {
+        inputs,
         age_ms,
         git_ref: current.as_ref().map(|current| current.name.clone()),
         ref_commit: current.map(|current| current.commit),
@@ -125,23 +145,55 @@ fn count(info: &WorktreeInfo, range: &str) -> Option<u64> {
     String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
-fn changed(info: &WorktreeInfo, from: &str, to: &str, files: &[String]) -> Option<Vec<String>> {
-    if files.is_empty() {
-        return Some(Vec::new());
-    }
-    let mut args = vec!["diff", "--name-only", from, to, "--"];
-    args.extend(files.iter().map(String::as_str));
-    let output = git(&info.root, &args, &[], None, true).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect(),
-    )
+fn changed(info: &WorktreeInfo, from: &str, to: &str, files: &[String]) -> Option<Vec<Input>> {
+    files
+        .iter()
+        .map(|path| {
+            let object = |rev: &str| -> Option<Option<String>> {
+                let clean = path
+                    .split('/')
+                    .filter(|s| !s.is_empty() && *s != ".")
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if clean.is_empty() {
+                    return Some(Some(
+                        crate::sync::git_text(
+                            &info.root,
+                            &["rev-parse", &format!("{rev}^{{tree}}")],
+                        )
+                        .ok()?,
+                    ));
+                }
+                let out = git(
+                    &info.root,
+                    &["--literal-pathspecs", "ls-tree", "-z", rev, "--", &clean],
+                    &[],
+                    None,
+                    true,
+                )
+                .ok()?;
+                if !out.status.success() {
+                    return None;
+                }
+                if out.stdout.is_empty() {
+                    return Some(None);
+                }
+                let header = out.stdout.split(|b| *b == b'\t').next()?;
+                Some(Some(
+                    std::str::from_utf8(header)
+                        .ok()?
+                        .split_whitespace()
+                        .nth(2)?
+                        .to_string(),
+                ))
+            };
+            Some(Input {
+                path: path.clone(),
+                base: object(from)?,
+                current: object(to)?,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

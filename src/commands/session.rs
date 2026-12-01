@@ -41,13 +41,14 @@ pub(crate) fn with_session<T>(
     label: &str,
     work: impl FnOnce(&Held<'_>) -> Result<T, AppError>,
 ) -> Result<Ended<T>, AppError> {
-    target_session(ctx, label, false, work)
+    target_session(ctx, label, false, None, work)
 }
 
 pub(crate) fn target_session<T>(
     ctx: &Context,
     label: &str,
     gate: bool,
+    selected: Option<&str>,
     work: impl FnOnce(&Held<'_>) -> Result<T, AppError>,
 ) -> Result<Ended<T>, AppError> {
     let workspace = Workspace::current()?;
@@ -64,6 +65,15 @@ pub(crate) fn target_session<T>(
                 (up.member, up.target)
             }
         }
+    } else if let Some(selected) = selected {
+        let wctx = WorkspaceContext::open(ctx)?;
+        let mut pool = wctx.pool(ctx);
+        pool.selected_member = Some(selected.to_owned());
+        let up = pool.bring_up(
+            wctx.bring_up_options(false),
+            Some(&LeaseRequest::new(LeaseKind::Session, label)),
+        )?;
+        (up.member, up.target)
     } else {
         connect(ctx, &store, name, &workspace, LeaseKind::Session, label)?
     };

@@ -195,3 +195,11 @@ boatparty: resuming bp-hello-api-1 (bx_d5zd8s2j)
 bp-hello-api-1 (bx_d5zd8s2j) resumed on its kept machine; auto-stop 2026-11-26T18:37:38.341Z
 enter it with `boatparty shell`
 ```
+
+### Detached jobs
+
+`boatparty run --detach -- make release` prints a job ID. The local background client holds the ordinary run lease through sync, command execution and copy-back. Closing the terminal or interrupting a waiter leaves the job running. Keep the client machine on and connected to the Boat API so it can extend the member’s lifetime. After an SSH interruption, the client reattaches to the same command. A confirmed member stop exits 125 with `sandbox_stopped`.
+
+`boatparty logs JOB` prints the accumulated output. Add `-f` to follow. `boatparty wait JOB` prints the final 64 KiB of the merged log and returns the exit code. Both readers work from local records, including after the sandbox stops. `boatparty jobs` and `boatparty status` list jobs for this project on this computer. A lost worker is reported as lost. The local log includes boatparty diagnostics. Once the command starts, its combined output and exit code are also recorded in `~/.boatparty/jobs/JOB/output` and `exit` on the sandbox.
+
+Detached commands default to 3600 seconds. Set `[run] timeout_seconds = 7200` or pass `run --detach --timeout 7200 -- make release`. Expiry sends TERM and sends KILL five seconds later if needed. Queueing, setup and copy-back have their usual separate limits.

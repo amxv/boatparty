@@ -21,8 +21,15 @@ use std::cmp::Reverse;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Running {
     Yes,
+    Restoring,
     Unknown,
     No,
+}
+
+impl Running {
+    pub fn active(self) -> bool {
+        matches!(self, Self::Yes | Self::Restoring)
+    }
 }
 
 /// One pool member as the policy sees it.
@@ -99,12 +106,12 @@ pub fn decide(
         return decision;
     }
     // No room for another machine: a running member nobody uses instead.
-    let idle_running = |member: &&Candidate<'_>| member.running == Running::Yes && !member.busy;
+    let idle_running = |member: &&Candidate<'_>| member.running.active() && !member.busy;
     if let Some(free) = members
         .iter()
         .filter(|member| member.affinity.is_none())
         .filter(idle_running)
-        .max_by_key(|member| member.last_used_at)
+        .min_by_key(|member| (member.running, Reverse(member.last_used_at)))
     {
         return Decision::Take {
             key: free.key.to_string(),
@@ -144,7 +151,7 @@ fn starts_a_machine(members: &[Candidate<'_>], decision: &Decision) -> bool {
     members
         .iter()
         .find(|member| member.key == key)
-        .is_some_and(|member| member.running != Running::Yes && !member.busy)
+        .is_some_and(|member| !member.running.active() && !member.busy)
 }
 
 /// The acquisition order without `max_running`.

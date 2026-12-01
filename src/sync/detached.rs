@@ -85,7 +85,7 @@ pub(super) fn run(
     spec: Spec<'_>,
     sink: &mut dyn Sink,
     cancel: &dyn CancelProbe,
-    reconnect: &dyn Fn() -> Result<bool, AppError>,
+    reconnect: super::mirror::Reconnect<'_>,
 ) -> Result<Exchange, AppError> {
     let nonce = spec.nonce;
     let project = spec.args[1].clone();
@@ -116,7 +116,7 @@ pub(super) fn run(
         )
     };
     let mut delay = Duration::from_millis(200);
-    let window = Duration::from_secs(600);
+    let window = reconnect.window;
     let mut deadline = Instant::now() + window;
     let mut resumed = false;
     let pack_bytes = exchange.pack_bytes;
@@ -158,7 +158,7 @@ pub(super) fn run(
         replay.frame.clear();
         let before = replay.offsets;
         replay.attached = false;
-        if reconnect()? {
+        if (reconnect.repair)()? {
             exchange = exchange::run(
                 host,
                 Spec {

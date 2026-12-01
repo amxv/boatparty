@@ -153,3 +153,9 @@ All of these live in `~/.config/boatparty/account.toml`. Keys under `[defaults]`
 | `lease_minutes` | 5 (at most 5) | yes | How far ahead a running command keeps the auto-stop deadline |
 | `heartbeat_minutes` | 2 | no | How often a running command pushes the deadline forward; must be less than `lease_minutes` |
 | `idle_minutes` | 5 (at most 15) | yes | How long after the last command a sandbox stops |
+
+### Preparing and selecting a spare
+
+Run `boatparty pool warm` to prepare one free, fully restored member for the next worktree. Warming is opt-in and consumes the usual starts and VM time. It uses an unassigned member or creates one within both running and pool limits. The ordinary idle deadline applies after the command returns. Acquisition prefers a fully restored running spare over one still hydrating.
+
+`shell`, `run` and `serve` use the current workspace’s member by default. Pass `--member NAME` before the command to lease a specific free member for one invocation. Other worktrees keep their assignments. A busy member or another worktree’s member is refused.

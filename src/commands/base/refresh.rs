@@ -25,22 +25,58 @@ pub fn spawn(pool: &Pool<'_>, built_at: u64) -> Result<(), AppError> {
     Ok(())
 }
 
-pub fn status(ctx: &Context, project: &str) -> Result<(bool, Option<String>), AppError> {
+pub fn status(
+    ctx: &Context,
+    project: &str,
+    enabled: bool,
+) -> Result<(bool, Option<String>, Option<String>), AppError> {
+    if !enabled {
+        return Ok((false, None, None));
+    }
     let state = Store::new(&ctx.paths).load()?;
     let Some(slot) = state.project(project) else {
-        return Ok((false, None));
+        return Ok((false, None, None));
     };
     let active = slot.refresh_pid.is_some_and(system::pid_alive);
-    let error = if slot.refresh_pid.is_some() && !active {
-        Some("interrupted".into())
+    let interrupted = slot.refresh_pid.is_some() && !active;
+    let Some(at) = (if interrupted {
+        slot.refresh_started_at
     } else {
-        slot.last_refresh_error.clone()
+        slot.refresh_at
+    })
+    .filter(|at| system::now_ms().saturating_sub(*at) < 86_400_000) else {
+        return Ok((active, None, None));
     };
-    Ok((active, error))
+    let (code, message) = if interrupted {
+        (
+            Some("interrupted".into()),
+            Some("the refresh process exited without reporting a result"),
+        )
+    } else {
+        (
+            slot.last_refresh_error.clone(),
+            slot.refresh_message.as_deref(),
+        )
+    };
+    Ok((
+        active,
+        code,
+        message.map(|m| {
+            format!(
+                "{} after a new member was created from the base: {m}",
+                crate::runs::rfc3339(at)
+            )
+        }),
+    ))
 }
 
 pub fn run(ctx: &Context, project: &str, built_at: u64) -> Result<u8, AppError> {
     crate::project::validate_name(project).map_err(AppError::config)?;
+    let workspace = crate::project::Workspace::current()?;
+    let config = workspace.load_project(&ctx.paths)?;
+    if config.name() != project || !config.config().base.auto_refresh {
+        return Ok(0);
+    }
     let _guard = match super::lock_base(ctx, project) {
         Ok(lock) => lock,
         Err(error) if error.code() == "base_busy" => return Ok(0),
@@ -53,6 +89,7 @@ pub fn run(ctx: &Context, project: &str, built_at: u64) -> Result<u8, AppError> 
         let record = base::record(slot).filter(|r| r.built_at == built_at);
         if record.is_some() {
             slot.refresh_pid = Some(pid);
+            slot.refresh_started_at = Some(system::now_ms());
         }
         Ok(record)
     })?;
@@ -62,9 +99,14 @@ pub fn run(ctx: &Context, project: &str, built_at: u64) -> Result<u8, AppError> 
         let slot = state.project_mut(project);
         if slot.refresh_pid == Some(pid) {
             slot.refresh_pid = None;
+            slot.refresh_started_at = None;
             match &result {
                 Ok(true) => slot.last_refresh_error = None,
-                Err(err) => slot.last_refresh_error = Some(err.code().into()),
+                Err(err) => {
+                    slot.last_refresh_error = Some(err.code().into());
+                    slot.refresh_at = Some(system::now_ms());
+                    slot.refresh_message = Some(err.to_string());
+                }
                 Ok(false) => (),
             }
         }

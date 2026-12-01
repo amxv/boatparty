@@ -37,6 +37,9 @@ use crate::system;
 use crate::transport::ssh::{SshTarget, shell_quote};
 
 pub fn run(ctx: &Context, args: &RunArgs) -> Result<u8, AppError> {
+    if args.detach {
+        return super::jobs::submit(ctx, args);
+    }
     run_as(ctx, args, None)
 }
 
@@ -45,6 +48,8 @@ pub(crate) fn run_as(ctx: &Context, args: &RunArgs, serve: Option<Serve>) -> Res
     let mut stream = Stream::new(ctx.out.is_json());
     let mut run = Run {
         ctx,
+        reconnect_window: Duration::from_secs(600 + args.timeout.map_or(0, |s| u64::from(s.get()))),
+        selected: args.member.as_deref(),
         serve,
         checkout: None,
         interrupted: None,
@@ -101,6 +106,8 @@ pub fn command_line(args: &RunArgs) -> Option<String> {
 }
 
 struct Run<'a> {
+    reconnect_window: Duration,
+    selected: Option<&'a str>,
     ctx: &'a Context,
     /// Set for a server (`serve`).
     serve: Option<Serve>,
@@ -210,8 +217,8 @@ impl Run<'_> {
 
         // A server always asks the provider: it must know whether the
         // member's files are restored, and it is not on the warm path.
-        let mut conn = if self.serve.is_some() {
-            bring_up(ctx, &self.line, LeaseKind::Serve)?
+        let mut conn = if self.serve.is_some() || self.selected.is_some() {
+            bring_up(ctx, &self.line, self.kind(), self.selected)?
         } else {
             connect(ctx, &store, &name, &workspace, &self.line)?
         };
@@ -547,29 +554,35 @@ impl Run<'_> {
                     credentials,
                     &mut sink,
                     &probe,
-                    &|| {
-                        if matches!(conn.target.run_quiet("true"), Ok((0, _))) {
-                            return Ok(true);
-                        }
-                        conn.target.repair_master();
-                        if matches!(conn.target.run_quiet("true"), Ok((0, _))) {
-                            return Ok(true);
-                        }
-                        // The existing lease remains with this process through retries.
-                        let restored = WorkspaceContext::open(self.ctx).and_then(|wctx| {
-                            wctx.pool(self.ctx)
-                                .bring_up(wctx.bring_up_options(true), None)
-                        });
-                        let Ok(restored) = restored else {
-                            return Ok(false);
-                        };
-                        if restored.member.id != conn.member.id {
-                            return Err(AppError::new(
-                                "run_failed",
-                                "command lost: the sandbox was replaced",
-                            ));
-                        }
-                        Ok(true)
+                    sync::mirror::Reconnect {
+                        window: self.reconnect_window,
+                        repair: &|| {
+                            if matches!(conn.target.run_quiet("true"), Ok((0, _))) {
+                                return Ok(true);
+                            }
+                            conn.target.repair_master();
+                            if matches!(conn.target.run_quiet("true"), Ok((0, _))) {
+                                return Ok(true);
+                            }
+                            if let Some(error) =
+                                super::stopped_under_command(self.ctx, &conn.member)
+                            {
+                                return Err(error);
+                            }
+                            // Repair SSH for this exact machine. An armed command must
+                            // never trigger acquisition, resume or destructive recovery.
+                            let Ok(provider) = super::open_provider(self.ctx) else {
+                                return Ok(false);
+                            };
+                            Ok(crate::pool::ensure_connected(
+                                &self.ctx.paths,
+                                provider.as_ref(),
+                                self.ctx.out,
+                                &conn.id(),
+                                true,
+                            )
+                            .is_ok())
+                        },
                     },
                 )?,
             };
@@ -589,6 +602,12 @@ impl Run<'_> {
                 capped: probe.fired(),
                 ready_seconds,
             };
+            if matches!(outcome.end, RunEnd::Lost { status: Some(255) })
+                && !outcome.cancelled
+                && let Some(error) = super::stopped_under_command(self.ctx, &conn.member)
+            {
+                return Err(error);
+            }
             match outcome.end {
                 RunEnd::Done { .. } => return Ok(ran(outcome)),
                 RunEnd::Lost { .. } if outcome.cancelled => return Ok(ran(outcome)),
@@ -618,7 +637,7 @@ impl Run<'_> {
                     }
                     conn.target.close_master();
                     let warm = conn.warm;
-                    let mut next = bring_up(self.ctx, &self.line, self.kind())?;
+                    let mut next = bring_up(self.ctx, &self.line, self.kind(), self.selected)?;
                     next.restore_wait += conn.restore_wait;
                     next.queued += conn.queued;
                     next.waited += conn.waited;
@@ -965,12 +984,18 @@ fn connect(
             restore_wait: Duration::ZERO,
         });
     }
-    bring_up(ctx, line, LeaseKind::Run)
+    bring_up(ctx, line, LeaseKind::Run, None)
 }
 
-fn bring_up(ctx: &Context, line: &str, kind: LeaseKind) -> Result<Conn, AppError> {
+fn bring_up(
+    ctx: &Context,
+    line: &str,
+    kind: LeaseKind,
+    selected: Option<&str>,
+) -> Result<Conn, AppError> {
     let wctx = WorkspaceContext::open(ctx)?;
-    let pool = wctx.pool(ctx);
+    let mut pool = wctx.pool(ctx);
+    pool.selected_member = selected.map(str::to_owned);
     if let Err(e) = super::env::expected_version(&wctx, ctx) {
         ctx.out.note(format_args!(
             "cannot verify latest environment version: {e}"
@@ -1028,6 +1053,9 @@ mod tests {
     #[test]
     fn argv_words_are_quoted_and_a_shell_line_is_passed_as_is() {
         let argv = RunArgs {
+            detach: false,
+            timeout: None,
+            member: None,
             sh: None,
             words: Vec::new(),
             command: vec!["sh".into(), "-c".into(), "echo out; exit 7".into()],
@@ -1037,6 +1065,9 @@ mod tests {
             Some("sh -c 'echo out; exit 7'")
         );
         let line = RunArgs {
+            detach: false,
+            timeout: None,
+            member: None,
             sh: Some("cargo test | tail -n 3".into()),
             words: Vec::new(),
             command: Vec::new(),
@@ -1046,6 +1077,9 @@ mod tests {
             Some("cargo test | tail -n 3")
         );
         let named = RunArgs {
+            detach: false,
+            timeout: None,
+            member: None,
             sh: None,
             words: vec!["test".into(), "-q".into()],
             command: Vec::new(),

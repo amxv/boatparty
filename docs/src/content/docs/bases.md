@@ -158,3 +158,11 @@ If you add a named environment to a project with a no-env base, or upgrade a pro
 Before changing secret delivery or upgrading member pins, check for a legacy builder on the named environment. A provider-wide upgrade can re-pin that builder even while stopped. See [Repairing withheld secrets](/docs/secrets-and-environments#repairing-withheld-secrets-after-upgrading-boatparty).
 
 By default, the first build creates a blank builder and later builds reuse its disk. In a project without a named environment, to seed a new builder, run `boatparty base build --from MEMBER` with an idle, stopped member created with verified no-environment history. The command uses a temporary saved snapshot, which requires snapshot capacity. It refuses members created with a named environment, members whose environment history is unknown and projects with an existing builder. The source disk can still contain credentials written by your own commands. Inspect it before using it as a shared base.
+
+### Inspecting base contents
+
+`base status --why` shows the saved commit and current ref's object ID for each configured input. An absent path appears as `absent`. An explicit project list, including `stale_inputs = []`, replaces all preset defaults. Status uses the recorded base ref unless the project configures a ref.
+
+Use `base shell` to inspect the builder or `base shell -- ls -la` to run a single command there. This takes the builder lock and resumes or creates an isolated builder. Edits can enter a subsequent base build. To refuse publication when a path exists, set `[base] forbid = ["~/.aws/credentials", ".env"]` (default empty). Paths are literal, absolute, home-relative or relative to the checkout. The check includes dangling symlinks and fails if inspection fails. It runs after settle and hydration, immediately before stop.
+
+Automatic refresh defaults off. Enable it with `[base] auto_refresh = true`. An enabled project's status shows a background failure with its UTC timestamp, triggering creation and underlying error for 24 hours or until a successful build.

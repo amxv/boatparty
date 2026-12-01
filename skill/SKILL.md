@@ -142,3 +142,10 @@ On a warm connection the environment check uses local observations. Run `env sta
 - Setup and ensure default to layered file order and 600 seconds per step. Use `before = "pnpm-install"`, `after = "tools"` or `timeout_seconds = 1800` on the step.
 - In a project with a named environment, preserve sandbox-only files and replace a 0.6.x no-env base with `base rm` and `base build`. Remove and recreate affected members.
 - A new base builder starts blank by default. In projects without a named environment, `base build --from MEMBER` requires a stopped source created without an environment and a fresh builder slot. Never seed with project credentials on disk.
+
+## Jobs, spares and base inspection
+
+- Use `run --detach --timeout 7200 -- CMD` for finite jobs. `jobs` and `status` show their state. `logs JOB -f` follows output and `wait JOB` returns its exit code. The command timeout defaults to 3600 seconds, configurable with `[run] timeout_seconds`. Keep the client machine on for heartbeat and copy-back.
+- `pool warm` prepares a free, hydrated member on request. Use `shell|run|serve --member NAME` for one invocation. A confirmed stop under a command is a sandbox failure. An SSH session alone does not extend Boat's deadline.
+- An explicit `[base] stale_inputs` replaces preset defaults. `base status --why` compares object IDs. `base shell` opens the isolated builder. `[base] forbid = ["~/.aws/credentials"]` (default empty) checks literal paths before saving.
+- `env apply MEMBER --recreate` discards the member disk and provisions its replacement. Preserve needed files and use it only when explicitly requested.

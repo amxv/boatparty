@@ -267,6 +267,9 @@ pub(crate) fn wait_hydrated(
         let sandbox = wait::retry(Duration::from_secs(60), wait::transient, || {
             provider.get(id)
         })?;
+        if let Some(reason) = sandbox.missing_restore_file() {
+            return Err(AppError::new("restore_stalled", reason));
+        }
         if sandbox.hydration.is_complete() {
             stream.note(format_args!(
                 "{member} restored its files in {:.0}s",
