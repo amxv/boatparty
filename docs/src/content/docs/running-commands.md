@@ -72,7 +72,7 @@ boatparty pipe --member bp-app-2 --sh 'cat > /tmp/fixture' < fixture.txt
 boatparty fetch --member bp-app-2 target/report.txt ./report.txt
 ```
 
-Runs, syncs and server startup take turns in the worktree. A run holds its turn through copy-back. Once the server starts, it keeps its lease while other commands use the checkout. Commands without `--member` continue to use the worktree's regular member.
+Runs, syncs and server startup take turns on each member. A run holds its turn through copy-back. Once the server starts, it keeps its lease while other commands use the checkout. Commands without `--member` continue to use the worktree's regular member.
 
 ## What the command gets
 
@@ -122,7 +122,7 @@ It names the sandbox, the exit code, the total time, the time spent on sync and 
 
 ## When several runs share a workspace
 
-Two `run` commands in the same checkout take turns: the second waits until the first has finished and copied its changes back, then syncs and runs. That way the second run always sees a consistent tree. A dev server started with `serve` does not block runs once it is up. See [Sharing a workspace between agents](/docs/sharing-a-workspace).
+Two `run` commands on the same member take turns: the second waits until the first has finished and copied its changes back, then syncs and runs. Use a second member to overlap remote execution. Local snapshots and copy-back still take turns in the worktree. A dev server started with `serve` does not block runs once it is up. See [Sharing a workspace between agents](/docs/sharing-a-workspace).
 
 ## shell: a terminal on the sandbox
 

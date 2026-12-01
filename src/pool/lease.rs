@@ -132,6 +132,17 @@ impl LeaseTimes {
         }
     }
 
+    /// A sequence of short local leases need not change the provider deadline.
+    /// Only a confirmed TTL update earns time to defer the next warm heartbeat.
+    pub(crate) fn first_renewal(self, member: &Member) -> Duration {
+        let renew_at = member
+            .extra
+            .get("renew_after_ms")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        Duration::from_millis(renew_at.saturating_sub(system::now_ms())).min(self.heartbeat)
+    }
+
     /// The lease times of `project` in `account.toml`.
     pub fn for_project(config: &crate::account::AccountConfig, project: &str) -> Self {
         Self::from_settings(&ProjectSettings::resolve(config, project))
@@ -248,12 +259,16 @@ pub struct Heartbeat {
 impl Heartbeat {
     /// Run the extender `make` builds (in the heartbeat's own thread) now and
     /// then every `interval`.
-    pub fn start<F: FnMut() -> bool>(
+    fn start<F: FnMut() -> bool>(
+        first: Duration,
         interval: Duration,
         make: impl FnOnce() -> F + Send + 'static,
     ) -> Self {
         let (stop, stopped) = mpsc::channel::<()>();
         std::thread::spawn(move || {
+            if !first.is_zero() && stopped.recv_timeout(first) != Err(RecvTimeoutError::Timeout) {
+                return;
+            }
             let mut extend = make();
             loop {
                 let delay = if extend() {
@@ -274,9 +289,34 @@ impl Heartbeat {
     /// The provider is opened in the background thread, so starting the
     /// heartbeat costs the caller nothing.
     pub fn for_member(paths: &Paths, member_id: &str, times: LeaseTimes) -> Self {
+        Self::for_member_after(paths, member_id, times, Duration::ZERO)
+    }
+
+    pub(crate) fn for_member_after(
+        paths: &Paths,
+        member_id: &str,
+        times: LeaseTimes,
+        first: Duration,
+    ) -> Self {
+        Self::renew(
+            paths,
+            member_id,
+            times.lease_seconds,
+            times.heartbeat,
+            first,
+        )
+    }
+
+    pub(super) fn renew(
+        paths: &Paths,
+        member_id: &str,
+        ttl: u64,
+        interval: Duration,
+        first: Duration,
+    ) -> Self {
         let paths = paths.clone();
         let id = member_id.to_string();
-        Self::start(times.heartbeat, move || {
+        Self::start(first, interval, move || {
             let mut provider: Option<Box<dyn Provider>> = None;
             let mut warned = false;
             move || {
@@ -286,7 +326,7 @@ impl Heartbeat {
                 let Some(provider) = provider.as_deref() else {
                     return false;
                 };
-                if let Err(error) = provider.set_ttl(&id, times.lease_seconds) {
+                if let Err(error) = provider.set_ttl(&id, ttl) {
                     if !warned {
                         warned = true;
                         eprintln!(
@@ -420,7 +460,24 @@ pub fn idle_helper(paths: &Paths, project: &str, member_id: &str) -> Result<(), 
             continue;
         }
         if healthy || broken.is_some() || Instant::now() >= deadline {
+            let now = system::now_ms();
             set_ttl(times.idle_seconds)?;
+            store.update(|state| {
+                if let Some(member) = state
+                    .project_mut(project)
+                    .members
+                    .iter_mut()
+                    .find(|member| member.id.as_deref() == Some(member_id))
+                {
+                    // Renew halfway through the shorter deadline, even if a
+                    // concurrent client replaces the idle TTL with a lease TTL.
+                    let seconds = times.idle_seconds.min(times.lease_seconds);
+                    member
+                        .extra
+                        .insert("renew_after_ms".into(), (now + seconds * 500).into());
+                }
+                Ok(())
+            })?;
             // A command that took a lease meanwhile may have pushed its
             // deadline just before this shortened it.
             if has_live_lease(&store, project, member_id)? {
@@ -512,12 +569,13 @@ mod tests {
     fn a_member_in_use_keeps_being_extended_until_its_user_lets_go() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&calls);
-        let mut heartbeat = Heartbeat::start(Duration::from_millis(60), move || {
-            move || {
-                recorded.lock().unwrap().push(("bx_test", 900));
-                true
-            }
-        });
+        let mut heartbeat =
+            Heartbeat::start(Duration::ZERO, Duration::from_millis(60), move || {
+                move || {
+                    recorded.lock().unwrap().push(("bx_test", 900));
+                    true
+                }
+            });
         std::thread::sleep(Duration::from_millis(20));
         // At least the immediate push; a slow machine may already have
         // reached the next tick.

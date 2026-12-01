@@ -790,7 +790,15 @@ fn a_new_server_reaps_an_orphan_and_preserves_a_connected_server() {
 #[test]
 fn a_second_run_snapshots_only_after_the_first_copies_back() {
     let setup = E2e::new("shared-run");
-    let boat = setup.boat();
+    let stopped = setup.root.path().join("stopped");
+    let marker = stopped.clone();
+    let boat = setup.boat_with_state(200, move |request, sandbox| {
+        if request.path.ends_with("/resume") {
+            fs::remove_file(&marker).unwrap();
+        } else if marker.exists() {
+            sandbox["state"] = "archived".into();
+        }
+    });
     setup.start(&boat);
     let dir = setup.root.path();
     let started = dir.join("started");
@@ -806,9 +814,17 @@ fn a_second_run_snapshots_only_after_the_first_copies_back() {
         .spawn()
         .unwrap();
     assert!(eventually(Duration::from_secs(15), || started.exists()));
+    assert!(eventually(Duration::from_secs(10), || setup
+        .event_lines()
+        .iter()
+        .any(
+            |line| line.starts_with("provider PATCH") && line.contains("240")
+        )));
+    let before = setup.patches();
     let log = dir.join("wait.log");
     let mut next = setup
         .spawn_cmd(&boat)
+        .env("FAKE_SSH_CHECK", "0")
         .args(["run", "--sh", "cat first > second"])
         .stderr(fs::File::create(&log).unwrap())
         .spawn()
@@ -818,11 +834,99 @@ fn a_second_run_snapshots_only_after_the_first_copies_back() {
             .unwrap()
             .contains(&format!("(pid {})", first.id()))
     }));
+    let renewed_while_queued = setup.wait_patches(before);
+    // A stopped machine can retain an answering SSH master. The waiter
+    // must consult Boat and resume before allowing the second command.
+    fs::write(&stopped, "").unwrap();
     fs::write(resume, "").unwrap();
     assert!(first.wait().unwrap().success());
     assert!(next.wait().unwrap().success());
+    assert!(!stopped.exists(), "queued member was never resumed");
+    assert!(
+        renewed_while_queued,
+        "queued run never renewed the member lease"
+    );
     assert_eq!(
         fs::read_to_string(setup.repo().join("second")).unwrap(),
         "one\n"
+    );
+}
+
+#[test]
+fn a_detached_run_on_a_spare_finishes_while_the_affinity_member_runs() {
+    let setup = E2e::new("parallel-members");
+    let boat = setup.boat();
+    setup.start(&boat);
+    let state_path = setup.home().join("state/state.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    let members = state["projects"]["app"]["members"].as_array_mut().unwrap();
+    let mut spare = members[0].clone();
+    spare["name"] = "bp-app-2".into();
+    spare["id"] = "bx_spare".into();
+    spare["create_key"] = "key-spare".into();
+    spare["affinity"] = Value::Null;
+    members.push(spare);
+    fs::write(&state_path, state.to_string()).unwrap();
+    let ssh_dir = setup.home().join("state/ssh");
+    fs::copy(
+        ssh_dir.join(format!("{ID}.conf")),
+        ssh_dir.join("bx_spare.conf"),
+    )
+    .unwrap();
+
+    let started = setup.root.path().join("started");
+    let finish = setup.root.path().join("finish");
+    let line = format!(
+        "echo own > a.txt; touch '{}'; for i in {{1..300}}; do test -f '{}' && exit 0; sleep .1; done; exit 1",
+        started.display(),
+        finish.display()
+    );
+    let mut own = setup
+        .spawn_cmd(&boat)
+        .env("FAKE_SSH_CHECK", "0")
+        .args(["run", "--sh", &line])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(eventually(Duration::from_secs(10), || started.exists()));
+
+    let spare = setup.root.path().join("spare");
+    fs::create_dir(&spare).unwrap();
+    let job = setup
+        .cmd(&boat)
+        .env("HOME", &spare)
+        .env("FAKE_SSH_HOME", &spare)
+        .env("FAKE_SSH_CHECK", "0")
+        .env("BOATPARTY_RUNNER_REPO", spare.join("app"))
+        .env("BOATPARTY_RUNNER_STATE", spare.join(".boatparty"))
+        .args([
+            "run",
+            "--detach",
+            "--member",
+            "bp-app-2",
+            "--sh",
+            "echo borrowed > a.txt",
+        ])
+        .output()
+        .unwrap();
+    assert!(job.status.success(), "{}", text(&job.stderr));
+    let id = text(&job.stdout);
+    setup
+        .cmd(&boat)
+        .args(["wait", id.trim()])
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(setup.repo().join("a.txt")).unwrap(),
+        "borrowed\n"
+    );
+    assert!(own.try_wait().unwrap().is_none());
+    fs::write(finish, "").unwrap();
+    let output = own.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("CONFLICT:"));
+    assert_eq!(
+        fs::read_to_string(setup.repo().join("a.txt")).unwrap(),
+        "borrowed\n"
     );
 }

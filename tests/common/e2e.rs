@@ -89,7 +89,7 @@ impl E2e {
                case \"$a\" in check) exit \"${{FAKE_SSH_CHECK:-1}}\";; exit) exit 0;; esac\n\
              done\n\
              for a in \"$@\"; do last=\"$a\"; done\n\
-             cmd=$(printf '%s' \"$last\" | sed -e 's#/home/user/#{remote}/#g')\n\
+             cmd=$(printf '%s' \"$last\" | sed -e \"s#/home/user/#${{FAKE_SSH_HOME:-{remote}}}/#g\")\n\
              case \"$cmd\" in *' run app '*|*' attached-run app '*) echo ssh-run >> '{events}';; *' settle app '*) echo ssh-settle >> '{events}';; \
                *' serve app '*) for a in \"$@\"; do [ \"$a\" = \"$last\" ] || printf '%s ' \"$a\"; done | sed 's/^/ssh-serve /' >> '{events}'; echo >> '{events}';; esac\n\
              exec sh -c \"$cmd\"\n",
@@ -200,6 +200,12 @@ impl E2e {
                     202,
                     &json!({"ok": true, "type": "sandbox.created", "status": "provisioning",
                             "ttlSeconds": 900, "sandbox": sandbox})
+                    .to_string(),
+                ),
+                ("POST", path) if path == format!("/sandboxes/{ID}/resume") => Reply::json(
+                    200,
+                    &json!({"ok": true, "type": "sandbox.resumed", "id": ID,
+                            "status": "running", "sandbox": sandbox})
                     .to_string(),
                 ),
                 ("POST", path) if path.ends_with("/sshkey") => Reply::json(

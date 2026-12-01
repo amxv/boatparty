@@ -56,6 +56,8 @@ pub(crate) fn target_session<T>(
     let project = workspace.load_project(&ctx.paths)?;
     let name = project.name();
     let store = Store::new(&ctx.paths);
+    let account = super::load_account(ctx)?;
+    let times = LeaseTimes::for_project(&account.config, name);
     let (member, target) = if gate {
         let wctx = WorkspaceContext::open(ctx)?;
         let pool = wctx.pool(ctx);
@@ -75,13 +77,11 @@ pub(crate) fn target_session<T>(
             &LeaseRequest::new(LeaseKind::Session, label),
         )?
     };
-    let account = super::load_account(ctx)?;
-    let times = LeaseTimes::for_project(&account.config, name);
+    let id = member.id.clone().unwrap_or_default();
+    let mut heartbeat = Heartbeat::for_member(&ctx.paths, &id, times);
     // SIGINT and SIGTERM reach the child processes, which end; this process
     // then lets go of its lease before exiting.
     let interrupts = Interrupts::install()?;
-    let id = member.id.clone().unwrap_or_default();
-    let mut heartbeat = Heartbeat::for_member(&ctx.paths, &id, times);
     let result = work(&Held {
         interrupts: &interrupts,
         project: name,

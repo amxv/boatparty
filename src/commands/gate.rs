@@ -20,7 +20,7 @@ use crate::runner::RunnerSpec;
 use crate::signals::Interrupts;
 use crate::state::{Member, SyncState};
 use crate::stream::Stream;
-use crate::sync::{self, MirrorRequest, RunCredentials, RunEnd, Sink, Snapshot, WorktreeInfo};
+use crate::sync::{self, MirrorRequest, RunCredentials, RunEnd, Snapshot, WorktreeInfo};
 use crate::transport::ssh::{SshTarget, shell_quote};
 use crate::{Context, error::AppError, system};
 
@@ -109,23 +109,18 @@ pub fn run(ctx: &Context, args: &GateArgs) -> Result<u8, AppError> {
     let id = member.id.as_deref().expect("connected gate has a sandbox");
     let mut stream = Stream::new(ctx.out.is_json());
     let times = LeaseTimes::from_settings(&wctx.settings);
-    let mut output = GateOutput {
-        stream: &mut stream,
-        ctx,
-        id,
-        times,
-        heartbeat: None,
-    };
+    let heartbeat = Heartbeat::for_member(&ctx.paths, id, times);
     let result = execute(
+        ctx,
         &wctx,
         &member,
         &target,
         &info,
         &line,
         &interrupts,
-        &mut output,
+        &mut stream,
     );
-    drop(output);
+    drop(heartbeat);
     let project = wctx.project.name();
     lease::finish(
         &pool.store,
@@ -169,13 +164,14 @@ type GateResult = (u8, Option<std::path::PathBuf>, Option<SyncState>);
 
 #[allow(clippy::too_many_arguments)]
 fn execute(
+    ctx: &Context,
     wctx: &WorkspaceContext,
     member: &Member,
     target: &SshTarget,
     info: &WorktreeInfo,
     line: &str,
     interrupts: &Interrupts,
-    output: &mut GateOutput<'_>,
+    output: &mut Stream,
 ) -> Result<GateResult, AppError> {
     let project = &wctx.project;
     let history = project.history();
@@ -203,12 +199,7 @@ fn execute(
         project.git_identity(),
         &project.run_token_source(),
     );
-    let host = super::runner_host(
-        output.ctx,
-        target,
-        member,
-        RunnerSpec::new(project.config()),
-    );
+    let host = super::runner_host(ctx, target, member, RunnerSpec::new(project.config()));
     let outcome = sync::mirror::gate_command(&host, &req, line, &credentials, output, interrupts)?;
     let RunEnd::Done {
         exit_code,
@@ -257,37 +248,4 @@ fn execute(
         patch,
         Some(state),
     ))
-}
-
-struct GateOutput<'a> {
-    stream: &'a mut Stream,
-    ctx: &'a Context,
-    id: &'a str,
-    times: LeaseTimes,
-    heartbeat: Option<Heartbeat>,
-}
-
-impl GateOutput<'_> {
-    fn keep_alive(&mut self) {
-        self.heartbeat
-            .get_or_insert_with(|| Heartbeat::for_member(&self.ctx.paths, self.id, self.times));
-    }
-}
-
-impl Sink for GateOutput<'_> {
-    fn stdout(&mut self, bytes: &[u8]) {
-        self.stream.stdout(bytes)
-    }
-    fn stderr(&mut self, bytes: &[u8]) {
-        self.stream.stderr(bytes)
-    }
-    fn note(&mut self, msg: &str) {
-        self.stream.note(msg)
-    }
-    fn event(&mut self, name: &str) {
-        if matches!(name, "preparing" | "started") {
-            self.keep_alive()
-        }
-        self.stream.event(name);
-    }
 }

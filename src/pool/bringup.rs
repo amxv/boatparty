@@ -396,6 +396,18 @@ pub(super) fn run(
         "authorizing SSH and opening connection",
         Duration::from_secs(420),
     )?;
+    // SSH authorization and connection retries can outlast the deadline. This
+    // also protects other clients queued on this bring-up claim.
+    let _connecting = member.live_leases().next().map(|_| {
+        let ttl = options.ttl_seconds;
+        super::lease::Heartbeat::renew(
+            pool.paths,
+            &sandbox.id,
+            ttl,
+            Duration::from_secs((ttl / 2).max(1)),
+            Duration::ZERO,
+        )
+    });
     let pinned = SshTarget::for_sandbox(pool.paths, &sandbox.id);
     let (target, reconnected) = if sandbox.degraded_since.is_some()
         && pinned.config.exists()

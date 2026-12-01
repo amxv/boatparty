@@ -206,7 +206,7 @@ pub enum Command {
                   otherwise it fails and lists the known names. Options such as --json go before \
                   NAME; everything after NAME is passed on, `--` included \
                   (`boatparty run test -- --nocapture` appends `-- --nocapture`).\n\n\
-                  Runs sharing a workspace take turns through copy-back. The working tree is synced first (as `boatparty sync` does). stdout is passed through \
+                  Runs sharing a member take turns through copy-back. The working tree is synced first (as `boatparty sync` does). stdout is passed through \
                   byte for byte. Files the command changes in the checkout are applied to this working \
                   tree afterwards; if the same lines changed here meanwhile, nothing is changed and the \
                   patch is kept under the Git directory.\n\n\

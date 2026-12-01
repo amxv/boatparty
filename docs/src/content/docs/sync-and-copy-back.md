@@ -161,7 +161,7 @@ Remember the sandbox is Linux x86_64: a binary built there runs on Linux, not on
 
 `boatparty sync` mirrors your working tree without running anything. It is most useful with a running dev server: after editing locally, `sync` pushes the changes so the server's file watcher can reload. See [Dev servers, ports and URLs](/docs/dev-servers-and-urls#send-edits-to-a-running-server).
 
-Sync waits for a run in the same workspace to finish first, so it never changes files under a running command. [Sharing a workspace](/docs/sharing-a-workspace) explains the turn-taking.
+Sync waits for a run on the same member to finish first, so it never changes files under a running command. [Sharing a workspace](/docs/sharing-a-workspace) explains the turn-taking.
 
 ## Build outputs and timestamps
 

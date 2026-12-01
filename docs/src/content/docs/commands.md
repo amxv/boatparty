@@ -70,7 +70,7 @@ Syncs the working tree, runs one command in the sandbox's checkout, streams its 
 | `--sh LINE` | One shell line, run by bash as given |
 | `NAME [ARGS...]` | `[commands] NAME` with ARGS quoted and appended; without such an entry, `[run] script NAME ARGS`; otherwise `unknown_command`. Everything after NAME is passed on, `--` included |
 
-Runs in one workspace take turns from snapshot through copy-back. If the same lines changed locally during the run, nothing is changed and the patch is kept under the Git directory. If SSH drops, `run` reconnects for up to ten minutes and resumes the output.
+Runs on one member take turns from snapshot through copy-back. If the same lines changed locally during the run, nothing is changed and the patch is kept under the Git directory. If SSH drops, `run` reconnects for up to ten minutes and resumes the output.
 
 Exit status: the command's own; 125 when boatparty failed; 130 or 143 after SIGINT or SIGTERM, which also stop the remote command. Guide: [Running commands](/docs/running-commands).
 

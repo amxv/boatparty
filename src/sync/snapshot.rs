@@ -34,9 +34,9 @@ pub struct Snapshot {
     pub wip: String,
 }
 
-/// Snapshot the working tree of `info` into a commit on top of HEAD.
-pub fn snapshot(info: &WorktreeInfo) -> Result<Snapshot, AppError> {
-    // Overlapping syncs of one worktree share the private index.
+/// Snapshots read the whole tree; copy-back checks and edits it. Keep these
+/// local operations mutually exclusive across every member using the worktree.
+pub(super) fn lock_worktree(info: &WorktreeInfo) -> Result<fs::File, AppError> {
     let lock_path = info.git_dir.join(LOCK);
     let lock = OpenOptions::new()
         .write(true)
@@ -47,6 +47,12 @@ pub fn snapshot(info: &WorktreeInfo) -> Result<Snapshot, AppError> {
     lock.lock()
         .map_err(|error| AppError::io(format!("cannot lock {}", lock_path.display()), error))?;
 
+    Ok(lock)
+}
+
+/// Snapshot the working tree of `info` into a commit on top of HEAD.
+pub fn snapshot(info: &WorktreeInfo) -> Result<Snapshot, AppError> {
+    let _lock = lock_worktree(info)?;
     let index = info.git_dir.join(INDEX);
     if !index.exists() {
         // Start from the real index so its stat cache spares rehashing.

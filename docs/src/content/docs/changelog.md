@@ -10,6 +10,10 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
+## Unreleased
+
+- Runs on different members can now overlap in one worktree. A queued command keeps its member awake and checks whether it needs to resume before starting. Local snapshots and copy-back still take turns.
+
 ## 0.7.3 - 2026-12-01
 
 - Short commands no longer hang waiting for the memory sampler. If the runner stalls during cleanup, boatparty reports the command's exit status and a cleanup error after ten minutes.

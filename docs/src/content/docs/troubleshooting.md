@@ -87,7 +87,7 @@ A process (here a `serve`) holds a lease on the sandbox. Stop that process first
 
 ### "waiting for run (pid ...)"
 
-Another `run` in the same workspace is in progress, and runs take turns. This is expected; see [Sharing a workspace](/docs/sharing-a-workspace). If the other process is stuck, stop it.
+Another `run` on the same member is in progress, and runs take turns. This is expected; see [Sharing a workspace](/docs/sharing-a-workspace). If the other process is stuck, stop it.
 
 ## Slow or stuck sandboxes
 

@@ -33,11 +33,12 @@ impl PullBack {
 }
 
 /// Apply `patch` (from `git diff --binary`) to the working tree, or keep it at
-/// `<git-dir>/boatparty-pullback-<ms>.patch` when it does not apply cleanly.
+/// `<git-dir>/boatparty-pullback-<nonce>.patch` when it does not apply cleanly.
 pub fn apply_pullback(info: &WorktreeInfo, patch: &[u8]) -> Result<PullBack, AppError> {
+    let _lock = super::snapshot::lock_worktree(info)?;
     let kept = info.git_dir.join(format!(
         "boatparty-pullback-{}.patch",
-        crate::system::now_ms()
+        crate::system::random_hex(16)?
     ));
     fs::write(&kept, patch)
         .map_err(|error| AppError::io(format!("cannot write {}", kept.display()), error))?;

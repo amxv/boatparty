@@ -514,7 +514,7 @@ Frames, then this result. `queued_seconds` measures time waiting for a start bud
   "failed_step": null,
   "git_identity": true,
   "github_token": false,
-  "copy_back": { "status": "conflict", "files": ["src/lib.rs"], "patch": "/Users/me/code/app/.git/boatparty-pullback-1794730331934.patch", "error": null, "route": "ssh" }
+  "copy_back": { "status": "conflict", "files": ["src/lib.rs"], "patch": "/Users/me/code/app/.git/boatparty-pullback-8b45672f59aa45499214e35cca027d65.patch", "error": null, "route": "ssh" }
 }
 ```
 

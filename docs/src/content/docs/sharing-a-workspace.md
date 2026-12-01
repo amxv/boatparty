@@ -10,8 +10,8 @@ The simplest setup gives every agent its own Git worktree, and therefore its own
 
 ## The short version
 
-- **Runs take turns.** Two `run` commands in one workspace never overlap. The second waits until the first has finished and copied its changes back.
-- **`sync` and starting a `serve` wait for a run** in progress, too.
+- **Runs on one member take turns.** Two `run` commands on the same member never overlap. The second waits until the first has finished and copied its changes back.
+- **`sync` and starting a `serve` wait for a run** in progress on the same member.
 - **A running server does not block anything.** Once a `serve` has started its server, runs, syncs and shells go ahead beside it.
 - **Use `boatparty url` to find a server** another process started.
 - **One server per sandbox port.** A second `serve` claiming the same port is refused and pointed at the first.
@@ -22,18 +22,20 @@ The simplest setup gives every agent its own Git worktree, and therefore its own
 
 A `run` is more than its command. It snapshots your working tree, syncs it to the sandbox, runs the command, then compares the result with what it sent and copies the difference back. If two runs overlapped on one checkout, each would see the other's files appear and disappear, and each would try to copy back the other's changes. Early versions of boatparty allowed this, and measurements showed exactly that: deleted files, mixed results and copy-back conflicts.
 
-So a run holds the workspace from just before its snapshot until it has applied its changes locally. Another `run`, a `sync`, or a `serve` that is starting waits, and says what it is waiting for:
+Runs on different members have independent remote checkouts and can execute concurrently from one worktree. Locally, each snapshot and each copy-back holds the same worktree lock. A snapshot sees a complete applied patch, and conflicting changes from another member are saved as a patch for review.
+
+A run holds its member’s checkout from just before its snapshot until it has applied its changes locally. Another `run`, a `sync`, or a `serve` that is starting waits, and says what it is waiting for:
 
 ```text
 boatparty: waiting for run (pid 48213)
 ```
 
-When its turn comes, the waiting command takes a fresh snapshot of the working tree, so it includes any edits made while it waited.
+While queued, the client renews the member’s auto-stop deadline. When its turn comes, it checks the member with Boat, resumes it if needed, and takes a fresh snapshot of the working tree, so it includes any edits made while it waited.
 
 ```mermaid
 sequenceDiagram
     participant A as Agent A: run test
-    participant W as Workspace turn
+    participant W as Member checkout
     participant B as Agent B: run lint
     A->>W: take the turn
     A->>A: snapshot, sync, run, copy back
@@ -48,7 +50,7 @@ The turn lives in a lock file on your computer, and the operating system release
 
 ## Servers run beside everything else
 
-A `serve` takes its turn only while it starts: it waits for any run in progress, syncs, prepares, and launches the server. As soon as the server command starts, it gives the turn back. From then on:
+A `serve` takes its turn only while it starts: it waits for any run in progress on its member, syncs, prepares, and launches the server. As soon as the server command starts, it gives the turn back. From then on:
 
 - `run` commands go ahead, sync the checkout and run beside the server.
 - `boatparty sync` pushes your edits to the checkout, so the server's file watcher reloads them.
@@ -123,5 +125,5 @@ This protects one agent's server or test run from another agent's cleanup. Stop 
 | --- | --- |
 | Agents working on different features | One worktree each. Separate sandboxes, no waiting, isolated builds |
 | One agent runs a dev server, another tests against it | Share the worktree; use `url` and `sync` |
-| You want to try something in a terminal while an agent works | Share it; your runs will take turns with the agent's |
+| You want to try something in a terminal while an agent works | Share it; runs on the same member will take turns |
 | Checking committed work before merging | `gate`, from any worktree |

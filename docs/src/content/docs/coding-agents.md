@@ -115,7 +115,7 @@ Every create or resume of a sandbox is a *start*, and a boat account has a limit
 
 ## Several agents in one worktree
 
-Sometimes two agents share one checkout, for example one running a dev server while another runs tests. boatparty handles that safely: runs take turns, a server can keep running beside other commands, and any agent can find the server's URL with `boatparty url`. [Sharing a workspace between agents](/docs/sharing-a-workspace) explains the rules.
+Sometimes two agents share one checkout, for example one running a dev server while another runs tests. boatparty handles that safely: runs on the same member take turns, a server can keep running beside other commands, and any agent can find the server's URL with `boatparty url`. [Sharing a workspace between agents](/docs/sharing-a-workspace) explains the rules.
 
 ## Checking finished work
 

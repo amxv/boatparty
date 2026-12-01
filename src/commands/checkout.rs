@@ -1,10 +1,17 @@
-//! Serialize work on one local workspace from snapshot through copy-back.
+//! Serialize work on one member from snapshot through copy-back.
 //! The OS releases this independent lock when the client dies.
 use std::fs::{File, TryLockError};
 use std::io::Write;
 use std::path::PathBuf;
 
-use crate::{Context, error::AppError, project::Workspace, runner::content_hash, system};
+use crate::{
+    Context,
+    error::AppError,
+    pool::lease::{Heartbeat, LeaseTimes},
+    runner::content_hash,
+    state::Member,
+    system,
+};
 
 pub struct Checkout {
     pub waited: bool,
@@ -13,12 +20,18 @@ pub struct Checkout {
 }
 
 impl Checkout {
-    pub fn acquire(ctx: &Context, workspace: &Workspace, label: &str) -> Result<Self, AppError> {
+    pub fn acquire(
+        ctx: &Context,
+        member: &Member,
+        label: &str,
+        times: LeaseTimes,
+        warm: bool,
+    ) -> Result<(Self, Heartbeat), AppError> {
         let dir = ctx.paths.state_dir();
         system::private_directory()
             .create(dir)
             .map_err(|e| AppError::io("creating state directory", e))?;
-        let prefix = format!("checkout-{}", content_hash(workspace.key().as_bytes()));
+        let prefix = format!("checkout-{}", content_hash(member.name.as_bytes()));
         let owner = dir.join(format!("{prefix}.owner"));
         let file = system::private_file()
             .read(true)
@@ -26,18 +39,30 @@ impl Checkout {
             .create(true)
             .truncate(false)
             .open(dir.join(format!("{prefix}.lock")))
-            .map_err(|e| AppError::io("opening workspace lock", e))?;
-        let waited = match file.try_lock() {
-            Ok(()) => false,
+            .map_err(|e| AppError::io("opening member checkout lock", e))?;
+        let id = member.id.as_deref().expect("connected member");
+        let (waited, heartbeat) = match file.try_lock() {
+            Ok(()) => {
+                let first = if warm {
+                    times.first_renewal(member)
+                } else {
+                    std::time::Duration::ZERO
+                };
+                (
+                    false,
+                    Heartbeat::for_member_after(&ctx.paths, id, times, first),
+                )
+            }
             Err(TryLockError::WouldBlock) => {
+                let heartbeat = Heartbeat::for_member(&ctx.paths, id, times);
                 let holder = std::fs::read_to_string(&owner)
-                    .unwrap_or_else(|_| "another workspace command".into());
+                    .unwrap_or_else(|_| "another checkout command".into());
                 ctx.out.note(format_args!("waiting for {holder}"));
                 file.lock()
-                    .map_err(|e| AppError::io("waiting for workspace lock", e))?;
-                true
+                    .map_err(|e| AppError::io("waiting for member checkout lock", e))?;
+                (true, heartbeat)
             }
-            Err(TryLockError::Error(e)) => return Err(AppError::io("locking workspace", e)),
+            Err(TryLockError::Error(e)) => return Err(AppError::io("locking member checkout", e)),
         };
         let guard = Self {
             _lock: file,
@@ -53,7 +78,7 @@ impl Checkout {
             .map_err(|e| AppError::io("opening workspace owner record", e))?;
         write!(note, "{label} (pid {})", std::process::id())
             .map_err(|e| AppError::io("writing workspace owner", e))?;
-        Ok(guard)
+        Ok((guard, heartbeat))
     }
 }
 

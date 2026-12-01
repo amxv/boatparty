@@ -33,14 +33,8 @@ pub fn run(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
     let name = project.name();
     // Local work first: a repository without a commit fails before any
     // provider call.
-    let _checkout = super::checkout::Checkout::acquire(ctx, &workspace, "sync")?;
-    let info = WorktreeInfo::read(&workspace.root)?;
-    let history = project.history();
-    let snapshot = sync::snapshot(&info)?;
-    let (refs, digest) = sync::mirrored_refs(&info, history)?;
-    let seed = project.seed_config();
-    let spec = RunnerSpec::new(project.config());
-
+    let mut info = WorktreeInfo::read(&workspace.root)?;
+    let times = lease::LeaseTimes::for_project(&super::load_account(ctx)?.config, name);
     // A `session` lease keeps the member from being handed to another
     // workspace or stopped while the sync runs.
     let store = Store::new(&ctx.paths);
@@ -58,34 +52,69 @@ pub fn run(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
             (member, target, false)
         }
     };
-    let local = Local {
-        project: name,
-        info: &info,
-        snapshot: &snapshot,
-        refs: &refs,
-        digest: &digest,
-        history,
-        seed: &seed,
-        spec: &spec,
-    };
-    let send = |member: &Member, target: &SshTarget| send(ctx, &local, member, target);
-    let outcome = match send(&member, &target) {
-        Err(error) if warm && error.code() == "connection" => {
-            ctx.out.note(format_args!(
-                "the connection to {} was stale; reconnecting",
-                member.name
-            ));
-            target.close_master();
-            match bring_up(ctx, selected) {
-                Ok(up) => {
-                    (member, target) = up;
-                    send(&member, &target)
-                }
-                Err(error) => Err(error),
+    let result = (|| {
+        let (checkout, mut heartbeat) =
+            super::checkout::Checkout::acquire(ctx, &member, "sync", times, warm)?;
+        if checkout.waited {
+            let (next_member, next_target) = bring_up(ctx, Some(&member.name))?;
+            if next_member.id != member.id {
+                heartbeat = lease::Heartbeat::for_member(
+                    &ctx.paths,
+                    next_member.id.as_deref().expect("connected member"),
+                    times,
+                );
             }
+            (member, target) = (next_member, next_target);
+            info = WorktreeInfo::read(&workspace.root)?;
         }
-        result => result,
-    };
+        // A preceding holder may have installed a different set of refs
+        // between our connection and our turn, even without a visible wait.
+        if let Some(current) = store
+            .load()?
+            .project(name)
+            .and_then(|p| p.find(&member.name))
+        {
+            member.sync = current.sync.clone();
+        }
+        let history = project.history();
+        let snapshot = sync::snapshot(&info)?;
+        let (refs, digest) = sync::mirrored_refs(&info, history)?;
+        let local = Local {
+            project: name,
+            info: &info,
+            snapshot: &snapshot,
+            refs: &refs,
+            digest: &digest,
+            history,
+            seed: &project.seed_config(),
+            spec: &RunnerSpec::new(project.config()),
+        };
+        let outcome = match send(ctx, &local, &member, &target) {
+            Err(error) if warm && !checkout.waited && error.code() == "connection" => {
+                ctx.out.note(format_args!(
+                    "the connection to {} was stale; reconnecting",
+                    member.name
+                ));
+                target.close_master();
+                (member, target) = bring_up(ctx, Some(&member.name))?;
+                heartbeat =
+                    lease::Heartbeat::for_member(&ctx.paths, member.id.as_deref().unwrap(), times);
+                send(ctx, &local, &member, &target)
+            }
+            result => result,
+        }?;
+        drop(heartbeat);
+        let updated = record(ctx, &local, &member, &outcome)?;
+        report(
+            ctx,
+            &local,
+            &workspace,
+            &updated,
+            &outcome,
+            started.elapsed().as_secs_f64(),
+        );
+        Ok(0)
+    })();
     // As after any command: the last leaver hands the auto-stop deadline to
     // the detached idle helper, so the caller makes no provider call.
     let id = member.id.clone().unwrap_or_default();
@@ -105,11 +134,7 @@ pub fn run(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
             "warning: could not release the lease: {error}"
         ));
     }
-    let outcome = outcome?;
-    let member = record(ctx, &local, &member, &outcome)?;
-    let seconds = started.elapsed().as_secs_f64();
-    report(ctx, &local, &workspace, &member, &outcome, seconds);
-    Ok(0)
+    result
 }
 
 /// What this sync sends.

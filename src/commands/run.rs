@@ -3,8 +3,8 @@
 //!
 //! Warm path: when the workspace's member has a live SSH master, nothing
 //! before the command starts talks to the provider. The lease is a local
-//! state write; the heartbeat that keeps the member up starts in the
-//! background when the runner reports the command started; the idle deadline
+//! state write; the heartbeat keeps the member up in the background,
+//! including while waiting for its checkout; the idle deadline
 //! is set afterwards by a detached helper.
 //!
 //! Before launch permission, an SSH 255 may retry sync once. After permission,
@@ -143,6 +143,15 @@ struct Conn {
 }
 
 impl Conn {
+    fn replace(&mut self, mut next: Self) {
+        next.restore_wait += self.restore_wait;
+        next.queued += self.queued;
+        next.waited += self.waited;
+        next.recovery = next.recovery.or(self.recovery);
+        next.started_member |= self.started_member;
+        *self = next;
+    }
+
     fn report_base(&mut self, project: Option<&crate::state::ProjectState>, stream: &mut Stream) {
         let current = project
             .and_then(crate::base::record)
@@ -224,65 +233,81 @@ impl Run<'_> {
         };
         // Keep bring-up's shared restore progress and failure reporting. Take
         // the checkout only once the member is available, before snapshotting.
-        let checkout = super::checkout::Checkout::acquire(ctx, &workspace, self.kind().as_str())?;
-        if checkout.waited {
-            info = WorktreeInfo::read(&workspace.root)?;
-        }
-        self.checkout = Some(checkout);
-        let state = store.load()?;
-        let pool_state = state.project(&name);
-        conn.report_base(pool_state, stream);
-        if let Some(current) = pool_state.and_then(|pool| pool.find(&conn.member.name)) {
-            conn.member.sync = current.sync.clone();
-        }
-        if let Some(pin) = &conn.member.environment {
-            let latest = project
-                .environment()
-                .and_then(|expected| pool_state?.environment_versions.get(expected).copied());
-            if let Some(warning) = pin.warning(project.environment(), latest)
-                && store
-                    .update(|state| {
-                        let Some(member) = state
-                            .project_mut(&name)
-                            .find_mut_by_key(&conn.member.create_key)
-                        else {
-                            return Ok(true);
-                        };
-                        let today = json!(system::now_ms() / 86_400_000);
-                        Ok(member
-                            .extra
-                            .insert("env_notice_day".into(), today.clone())
-                            .as_ref()
-                            != Some(&today))
-                    })
-                    .unwrap_or(true)
-            {
-                stream.note(format_args!(
-                    "{}: {warning}; see boatparty env apply",
-                    conn.member.name
-                ));
-            }
-        }
-        // Read only now that a command is about to run; held in memory.
-        let credentials = RunCredentials::gather(&workspace.root, identity, &token_source);
-        if token_source != TokenSource::None && credentials.github_token.is_none() {
-            stream.note(
-                "[run] github_token is on but no GitHub token was found (set \
-                 BOATPARTY_GITHUB_TOKEN or run `gh auth login`); the command runs without one",
-            );
-        }
-        if let Some(token) = &credentials.github_token
-            && seed.token.is_fetched()
-        {
-            // One `gh auth token` serves the seed too.
-            seed.token = TokenSource::Fixed(token.clone());
-        }
-        self.record["git_identity"] = json!(credentials.has_identity());
-        self.record["github_token"] = json!(credentials.github_token.is_some());
-        let interrupts = Interrupts::install()?;
         let mut heartbeat = None;
-        let ran = match self.prepare_serve(stream, &mut conn, times, &interrupts, &mut heartbeat) {
-            Ok(()) => self.drive(
+        let mut interrupts = None;
+        let ran = (|| {
+            let (checkout, beat) = super::checkout::Checkout::acquire(
+                ctx,
+                &conn.member,
+                self.kind().as_str(),
+                times,
+                conn.warm,
+            )?;
+            let beat = heartbeat.insert(beat);
+            if checkout.waited {
+                // SSH can still answer on a retained machine after Boat stops it.
+                // Revalidate this exact logical member before permitting any command.
+                let next = bring_up(ctx, &self.line, self.kind(), Some(&conn.member.name))?;
+                if next.member.id != conn.member.id {
+                    *beat = Heartbeat::for_member(&ctx.paths, &next.id(), times);
+                }
+                conn.replace(next);
+                info = WorktreeInfo::read(&workspace.root)?;
+            }
+            self.checkout = Some(checkout);
+            let state = store.load()?;
+            let pool_state = state.project(&name);
+            conn.report_base(pool_state, stream);
+            if let Some(current) = pool_state.and_then(|pool| pool.find(&conn.member.name)) {
+                conn.member.sync = current.sync.clone();
+            }
+            if let Some(pin) = &conn.member.environment {
+                let latest = project
+                    .environment()
+                    .and_then(|expected| pool_state?.environment_versions.get(expected).copied());
+                if let Some(warning) = pin.warning(project.environment(), latest)
+                    && store
+                        .update(|state| {
+                            let Some(member) = state
+                                .project_mut(&name)
+                                .find_mut_by_key(&conn.member.create_key)
+                            else {
+                                return Ok(true);
+                            };
+                            let today = json!(system::now_ms() / 86_400_000);
+                            Ok(member
+                                .extra
+                                .insert("env_notice_day".into(), today.clone())
+                                .as_ref()
+                                != Some(&today))
+                        })
+                        .unwrap_or(true)
+                {
+                    stream.note(format_args!(
+                        "{}: {warning}; see boatparty env apply",
+                        conn.member.name
+                    ));
+                }
+            }
+            // Read only now that a command is about to run; held in memory.
+            let credentials = RunCredentials::gather(&workspace.root, identity, &token_source);
+            if token_source != TokenSource::None && credentials.github_token.is_none() {
+                stream.note(
+                    "[run] github_token is on but no GitHub token was found (set \
+                 BOATPARTY_GITHUB_TOKEN or run `gh auth login`); the command runs without one",
+                );
+            }
+            if let Some(token) = &credentials.github_token
+                && seed.token.is_fetched()
+            {
+                // One `gh auth token` serves the seed too.
+                seed.token = TokenSource::Fixed(token.clone());
+            }
+            self.record["git_identity"] = json!(credentials.has_identity());
+            self.record["github_token"] = json!(credentials.github_token.is_some());
+            let interrupts = interrupts.insert(Interrupts::install()?);
+            self.prepare_serve(stream, &mut conn, interrupts)?;
+            self.drive(
                 stream,
                 &name,
                 &info,
@@ -292,11 +317,10 @@ impl Run<'_> {
                 &credentials,
                 &mut conn,
                 times,
-                &interrupts,
-                &mut heartbeat,
-            ),
-            Err(error) => Err(error),
-        };
+                interrupts,
+                beat,
+            )
+        })();
         if let Err(e) = &ran
             && e.code() == "degraded_timeout"
             && let Err(err) = lease::mark_broken(&store, &name, &conn.id(), e.message())
@@ -306,7 +330,6 @@ impl Run<'_> {
             ));
         }
         // The token is not kept past the command.
-        drop(credentials);
         drop(seed);
         self.record["member"] = json!(conn.member.name);
         self.record["sandbox"] = json!(conn.id());
@@ -317,15 +340,13 @@ impl Run<'_> {
         self.record["warm"] = json!(conn.warm);
         self.record["started_member"] = json!(conn.started_member);
 
-        let cancelled = interrupts.exit_status();
+        let cancelled = interrupts.as_ref().and_then(Interrupts::exit_status);
         let (status, copy_back) = match &ran {
             Ok(ran) => self.conclude(stream, &info, &name, &conn, ran, cancelled),
             Err(_) => (None, json!({"status": "none"})),
         };
         // Only now: bringing a large change back can outlast the deadline.
-        if let Some(mut heartbeat) = heartbeat.take() {
-            heartbeat.stop();
-        }
+        drop(heartbeat);
         let id = conn.id();
         let last_run = json!({
             "at": runs::rfc3339(self.at),
@@ -431,15 +452,12 @@ impl Run<'_> {
         &mut self,
         stream: &mut Stream,
         conn: &mut Conn,
-        times: LeaseTimes,
         interrupts: &Interrupts,
-        heartbeat: &mut Option<Heartbeat>,
     ) -> Result<(), AppError> {
         if self.serve.is_none() {
             return Ok(());
         }
         let id = conn.id();
-        *heartbeat = Some(Heartbeat::for_member(&self.ctx.paths, &id, times));
         let hydration = conn.hydration.unwrap_or(Hydration::Unknown);
         let wait_started = Instant::now();
         let interrupted = serve::wait_hydrated(
@@ -477,7 +495,7 @@ impl Run<'_> {
         conn: &mut Conn,
         times: LeaseTimes,
         interrupts: &Interrupts,
-        heartbeat: &mut Option<Heartbeat>,
+        heartbeat: &mut Heartbeat,
     ) -> Result<Ran, AppError> {
         let mut retried = false;
         let probe = CapProbe::new(
@@ -523,8 +541,6 @@ impl Run<'_> {
                 stop_watch: &probe.stop_watch,
                 paths: &self.ctx.paths,
                 id: conn.id(),
-                times,
-                heartbeat: &mut *heartbeat,
                 started: None,
                 failed_step: None,
                 serve: self.serve.as_ref(),
@@ -605,6 +621,7 @@ impl Run<'_> {
             };
             if matches!(outcome.end, RunEnd::Lost { status: Some(255) })
                 && !outcome.cancelled
+                && started.is_some()
                 && let Some(error) = super::stopped_under_command(self.ctx, &conn.member)
             {
                 return Err(error);
@@ -633,19 +650,14 @@ impl Run<'_> {
                         "the connection to {} ended without a result (ssh exit 255); reconnecting and running the command again",
                         conn.member.name
                     ));
-                    if let Some(mut beat) = heartbeat.take() {
-                        beat.stop();
-                    }
                     conn.target.close_master();
-                    let warm = conn.warm;
-                    let mut next = bring_up(self.ctx, &self.line, self.kind(), self.selected)?;
-                    next.restore_wait += conn.restore_wait;
-                    next.queued += conn.queued;
-                    next.waited += conn.waited;
-                    next.recovery = next.recovery.or(conn.recovery);
+                    let mut next =
+                        bring_up(self.ctx, &self.line, self.kind(), Some(&conn.member.name))?;
                     let state = Store::new(&self.ctx.paths).load()?;
                     next.report_base(state.project(name), stream);
-                    *conn = next;
+                    *heartbeat = Heartbeat::for_member(&self.ctx.paths, &next.id(), times);
+                    let warm = conn.warm;
+                    conn.replace(next);
                     conn.warm = warm;
                     retried = true;
                 }
@@ -883,8 +895,7 @@ impl Run<'_> {
     }
 }
 
-/// Starts the heartbeat when the runner says the command started, and
-/// remembers when that was.
+/// Observe the start and watch for provider stops once the command is running.
 struct StartWatch<'a> {
     stop_watch: &'a super::stop_watch::StopWatch,
     reattached: bool,
@@ -892,8 +903,6 @@ struct StartWatch<'a> {
     stream: &'a mut Stream,
     paths: &'a crate::paths::Paths,
     id: String,
-    times: LeaseTimes,
-    heartbeat: &'a mut Option<Heartbeat>,
     started: Option<Instant>,
     failed_step: Option<String>,
     /// A server's settings, for its ready line.
@@ -924,11 +933,6 @@ impl Sink for StartWatch<'_> {
         }
         if name == "reattached" {
             self.reattached = true;
-        }
-        // Steps (dependency installs) can take longer than the auto-stop
-        // deadline, so the heartbeat starts with them.
-        if (name == "started" || name == "preparing") && self.heartbeat.is_none() {
-            *self.heartbeat = Some(Heartbeat::for_member(self.paths, &self.id, self.times));
         }
         if name == "started" {
             self.stop_watch.arm(self.paths, &self.id);

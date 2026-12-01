@@ -29,7 +29,7 @@ In each repository:
 | --- | --- |
 | `boatparty.toml` | The project's configuration, committed. See [boatparty.toml](/docs/configuration) |
 | `.boatparty/presets/NAME.toml` | Project presets, committed |
-| `.git/boatparty-pullback-<ms>.patch` | A command's changes that conflicted with your edits during copy-back |
+| `.git/boatparty-pullback-<nonce>.patch` | A command's changes that conflicted with your edits during copy-back |
 | `.git/boatparty-gate-<id>.patch` | Changes a [gate](/docs/gate) check made |
 
 boatparty does not touch your Git index, your `.git/config` or files outside the working tree. Copy-back changes only the files the command changed.
