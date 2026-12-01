@@ -10,13 +10,15 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
-## Unreleased
+## 0.7.0 - 2026-12-01
 
-- Detached finite runs support deadlines, local job lists, output following and waiting for an exit code.
-- Shell, run and serve accept a pool member by name. `pool warm` prepares a fully restored spare. Interrupted connections report a confirmed sandbox stop, and an archive missing a required file triggers restore recovery immediately.
-- Base status compares each configured input’s Git object IDs against the base ref. `--why` shows both IDs. Refresh failures include their time, trigger and error, expire after 24 hours and clear on a successful build.
-- Inspect the builder with `base shell`. Set `[base] forbid` to block publication when listed paths exist.
-- `env apply --recreate` replaces selected incompatible members. Installer lookups request a fresh latest-release response.
+- Start a command in the background with `run --detach`, then follow it with `jobs`, `logs [-f]`, `wait` and `status`. Detached runs have a deadline (`--timeout`, default from `[run] timeout_seconds`, 3600 seconds) and survive closing the terminal, as long as the submitting computer stays on.
+- `shell`, `run` and `serve` accept `--member NAME` to use a specific pool member, leased and released like any other. `pool warm` prepares a fully restored spare member.
+- When boat stops a sandbox under a running command, boatparty reports `sandbox_stopped` instead of a bare SSH failure. A restore that boat reports as missing a file now goes straight to recovery instead of stalling.
+- Base staleness compares Git object IDs of each configured input against the base ref, so unchanged files are no longer reported stale. `base status --why` shows both IDs.
+- With `auto_refresh = false`, no background base refresh runs or reports failures. Refresh failures show their time, trigger and error, and clear after 24 hours or a successful build.
+- Inspect the builder with `base shell`. List paths in `[base] forbid` to refuse publishing a base that contains them.
+- `env apply --recreate` replaces selected members that cannot receive the project environment. The installers always fetch the current latest release.
 
 ## 0.6.3 - 2026-12-01
 
