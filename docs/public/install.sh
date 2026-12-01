@@ -61,7 +61,7 @@ done
 if [ -z "$version" ]; then
   # The latest release's page redirects to its tag.
   url="$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' \
-    "https://github.com/$repo/releases/latest")" \
+    -H 'Cache-Control: no-cache' "https://github.com/$repo/releases/latest?boatparty=$(date +%s)")" \
     || die "could not reach https://github.com/$repo/releases/latest"
   version="${url##*/}"
   case "$version" in v[0-9]*) ;; *) die "could not find the latest release of $repo" ;; esac

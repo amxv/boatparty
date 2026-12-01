@@ -27,7 +27,7 @@ function Get-BoatpartyDownload([string] $Url, [string] $OutFile) {
 
 $releases = 'https://github.com/amxv/boatparty/releases'
 if (-not $Version) {
-    $Version = ((Get-BoatpartyDownload 'https://api.github.com/repos/amxv/boatparty/releases/latest') -join "`n" | ConvertFrom-Json).tag_name
+    $Version = ((Get-BoatpartyDownload ("https://api.github.com/repos/amxv/boatparty/releases/latest?boatparty=" + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())) -join "`n" | ConvertFrom-Json).tag_name
 }
 if ($Version -cnotmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$') {
     throw "Invalid release version: $Version"
