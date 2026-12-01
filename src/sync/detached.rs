@@ -135,6 +135,9 @@ pub(super) fn run(
             }
             return Ok(exchange);
         }
+        if let Some(error) = cancel.failure() {
+            return Err(error);
+        }
         if cancel.state() != CancelState::None || exchange.cancelled {
             // The attachment might have died before its in-band cancel arrived.
             let _ = host

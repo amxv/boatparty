@@ -262,3 +262,36 @@ fn sigterm_cancels_a_detached_run_before_its_lease_expires() {
             .any(|job| job.path().join("cancel").exists() && job.path().join("ended").exists())
     );
 }
+
+#[test]
+fn a_stopped_member_is_reported_even_if_its_old_ssh_endpoint_still_answers() {
+    let setup = E2e::new("reattach-provider-stopped");
+    let dropped = setup.root.path().join("dropped");
+    let boat = setup.boat_with_state(200, move |_, sandbox| {
+        if dropped.exists() {
+            sandbox["state"] = serde_json::json!("archived");
+        }
+    });
+    setup.start(&boat);
+    proxy(&setup);
+    let output = setup
+        .cmd(&boat)
+        .env("DROP", "middle")
+        .env("FAKE_SSH_CHECK", "0")
+        .args([
+            "--json",
+            "run",
+            "--sh",
+            "echo start; sleep 0.3; perl -e 'print \"x\" x 70000'",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(125));
+    let last = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .last()
+        .unwrap();
+    let result: serde_json::Value = serde_json::from_str(last).unwrap();
+    assert_eq!(result["error"]["code"], "sandbox_stopped");
+}

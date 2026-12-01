@@ -28,10 +28,12 @@ pub(super) fn shell(ctx: &Context, command: &[String]) -> Result<u8, AppError> {
         super::build::verify_builder(&pool, &up.member, &up.sandbox)?;
         let line = shell::remote_command(&wctx.project.remote_checkout(), command);
         let mut stream = Stream::new(ctx.out.is_json());
+        let watch = crate::commands::stop_watch::StopWatch::default();
+        watch.arm(&ctx.paths, id);
         let code = if ctx.out.is_json() {
-            shell::exec_framed(&up.target, &line, &mut stream)?
+            shell::exec_framed(&up.target, &line, &mut stream, &watch)?
         } else {
-            shell::exec(&up.target, &line, command.is_empty())?
+            shell::exec(&up.target, &line, command.is_empty(), &watch)?
         };
         if code == 255
             && let Some(error) = crate::commands::stopped_under_command(ctx, &up.member)

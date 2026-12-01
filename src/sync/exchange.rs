@@ -62,6 +62,10 @@ pub enum CancelState {
 
 /// Asked between chunks whether the caller wants the exchange to end.
 pub trait CancelProbe {
+    /// A provider-confirmed failure that cut the exchange short.
+    fn failure(&self) -> Option<AppError> {
+        None
+    }
     fn state(&self) -> CancelState;
 }
 
@@ -251,6 +255,9 @@ pub fn run(
         if let (Err(error), Some(Trailer::Done { .. })) = (pack_status, &trailer) {
             return Err(error);
         }
+    }
+    if let Some(error) = cancel.failure() {
+        return Err(error);
     }
     Ok(Exchange {
         runner_missing: status == Some(EXIT_MISSING) && sniffer.matched,

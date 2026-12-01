@@ -96,7 +96,9 @@ pub fn run(ctx: &Context, args: &ShellArgs) -> Result<u8, AppError> {
     let ended = target_session(ctx, &label, args.gate, args.member.as_deref(), |held| {
         let note = |message: &str| out.note(format_args!("{message}"));
         let prepared = prepare(held, &args.command, &note);
-        exec(held.target, &prepared.line, args.command.is_empty())
+        let watch = super::stop_watch::StopWatch::default();
+        watch.arm(&ctx.paths, &held.target.alias);
+        exec(held.target, &prepared.line, args.command.is_empty(), &watch)
             .and_then(|code| diagnose(ctx, held, code))
     })?;
     let code = ended.value?;
@@ -123,10 +125,12 @@ fn run_json(ctx: &Context, args: &ShellArgs) -> Result<u8, AppError> {
         for message in notes.into_inner() {
             stream.note(message);
         }
+        let watch = super::stop_watch::StopWatch::default();
+        watch.arm(&ctx.paths, &held.target.alias);
         let code = diagnose(
             ctx,
             held,
-            exec_framed(held.target, &prepared.line, &mut stream)?,
+            exec_framed(held.target, &prepared.line, &mut stream, &watch)?,
         )?;
         Ok((
             code,
@@ -207,6 +211,7 @@ pub(super) fn exec_framed(
     target: &SshTarget,
     line: &str,
     stream: &mut Stream,
+    watch: &super::stop_watch::StopWatch,
 ) -> Result<u8, AppError> {
     let mut child = target
         .ssh()
@@ -247,7 +252,13 @@ pub(super) fn exec_framed(
         }));
     }
     drop(tx);
-    for (is_out, bytes) in rx {
+    loop {
+        watch.check_child(&mut child)?;
+        let (is_out, bytes) = match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+            Ok(chunk) => chunk,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+        };
         if is_out {
             stream.stdout(&bytes);
         } else {
@@ -257,23 +268,41 @@ pub(super) fn exec_framed(
     for pump in pumps {
         let _ = pump.join();
     }
-    let status = child
-        .wait()
-        .map_err(|error| AppError::io("cannot run ssh", error))?;
-    Ok(ssh_status(status))
+    wait_child(&mut child, watch)
 }
 
-pub(super) fn exec(target: &SshTarget, line: &str, shell: bool) -> Result<u8, AppError> {
+pub(super) fn exec(
+    target: &SshTarget,
+    line: &str,
+    shell: bool,
+    watch: &super::stop_watch::StopWatch,
+) -> Result<u8, AppError> {
     let interactive = shell && std::io::stdin().is_terminal();
     let mut command = target.ssh();
     command
         .arg(if interactive { "-t" } else { "-T" })
         .arg(&target.alias)
         .arg(line);
-    let status = command
-        .status()
+    let mut child = command
+        .spawn()
         .map_err(|error| AppError::io("cannot run ssh", error))?;
-    Ok(ssh_status(status))
+    wait_child(&mut child, watch)
+}
+
+fn wait_child(
+    child: &mut std::process::Child,
+    watch: &super::stop_watch::StopWatch,
+) -> Result<u8, AppError> {
+    loop {
+        watch.check_child(child)?;
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| AppError::io("waiting for SSH", e))?
+        {
+            return Ok(ssh_status(status));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 fn ssh_status(status: std::process::ExitStatus) -> u8 {

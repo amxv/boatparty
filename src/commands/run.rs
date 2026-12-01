@@ -520,6 +520,7 @@ impl Run<'_> {
             }
             let mut sink = StartWatch {
                 stream: &mut *stream,
+                stop_watch: &probe.stop_watch,
                 paths: &self.ctx.paths,
                 id: conn.id(),
                 times,
@@ -557,17 +558,17 @@ impl Run<'_> {
                     sync::mirror::Reconnect {
                         window: self.reconnect_window,
                         repair: &|| {
+                            if let Some(error) =
+                                super::stopped_under_command(self.ctx, &conn.member)
+                            {
+                                return Err(error);
+                            }
                             if matches!(conn.target.run_quiet("true"), Ok((0, _))) {
                                 return Ok(true);
                             }
                             conn.target.repair_master();
                             if matches!(conn.target.run_quiet("true"), Ok((0, _))) {
                                 return Ok(true);
-                            }
-                            if let Some(error) =
-                                super::stopped_under_command(self.ctx, &conn.member)
-                            {
-                                return Err(error);
                             }
                             // Repair SSH for this exact machine. An armed command must
                             // never trigger acquisition, resume or destructive recovery.
@@ -885,6 +886,7 @@ impl Run<'_> {
 /// Starts the heartbeat when the runner says the command started, and
 /// remembers when that was.
 struct StartWatch<'a> {
+    stop_watch: &'a super::stop_watch::StopWatch,
     reattached: bool,
     mux_refused: bool,
     stream: &'a mut Stream,
@@ -927,6 +929,9 @@ impl Sink for StartWatch<'_> {
         // deadline, so the heartbeat starts with them.
         if (name == "started" || name == "preparing") && self.heartbeat.is_none() {
             *self.heartbeat = Some(Heartbeat::for_member(self.paths, &self.id, self.times));
+        }
+        if name == "started" {
+            self.stop_watch.arm(self.paths, &self.id);
         }
         if name == "started" && self.started.is_none() {
             self.started = Some(Instant::now());

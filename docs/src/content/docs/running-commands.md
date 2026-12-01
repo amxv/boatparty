@@ -198,7 +198,7 @@ enter it with `boatparty shell`
 
 ### Detached jobs
 
-`boatparty run --detach -- make release` prints a job ID. The local background client holds the ordinary run lease through sync, command execution and copy-back. Closing the terminal or interrupting a waiter leaves the job running. Keep the client machine on and connected to the Boat API so it can extend the member’s lifetime. After an SSH interruption, the client reattaches to the same command. A confirmed member stop exits 125 with `sandbox_stopped`.
+`boatparty run --detach -- make release` prints a job ID. The local background client holds the ordinary run lease through sync, command execution and copy-back. Closing the terminal or interrupting a waiter leaves the job running. Keep the client machine on and connected to the Boat API so it can extend the member’s lifetime. After an SSH interruption, the client reattaches to the same command. While a command is running, boatparty checks the member state every 30 seconds. A confirmed stop exits 125 with `sandbox_stopped`.
 
 `boatparty logs JOB` prints the accumulated output. Add `-f` to follow. `boatparty wait JOB` prints the final 64 KiB of the merged log and returns the exit code. Both readers work from local records, including after the sandbox stops. `boatparty jobs` and `boatparty status` list jobs for this project on this computer. A lost worker is reported as lost. The local log includes boatparty diagnostics. Once the command starts, its combined output and exit code are also recorded in `~/.boatparty/jobs/JOB/output` and `exit` on the sandbox.
 

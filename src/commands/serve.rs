@@ -303,6 +303,7 @@ fn describe(hydration: Hydration) -> String {
 /// SIGINT and SIGTERM, plus the time cap: once it passes, the server is
 /// stopped the way a first SIGINT stops it.
 pub(crate) struct CapProbe<'a> {
+    pub(super) stop_watch: super::stop_watch::StopWatch,
     interrupts: &'a Interrupts,
     deadline: Option<Instant>,
     minutes: f64,
@@ -316,6 +317,7 @@ impl<'a> CapProbe<'a> {
             deadline: cap.map(|cap| Instant::now() + cap),
             minutes,
             fired: Cell::new(false),
+            stop_watch: Default::default(),
         }
     }
 
@@ -326,7 +328,13 @@ impl<'a> CapProbe<'a> {
 }
 
 impl CancelProbe for CapProbe<'_> {
+    fn failure(&self) -> Option<AppError> {
+        self.stop_watch.error()
+    }
     fn state(&self) -> CancelState {
+        if self.stop_watch.stopped() {
+            return CancelState::Hard;
+        }
         let state = self.interrupts.state();
         if state != CancelState::None {
             return state;
