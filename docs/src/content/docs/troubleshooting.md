@@ -107,6 +107,14 @@ boatparty: bp-app-1 is stuck (restore stalled); force-stopping to resume from th
 
 boatparty's recovery ladder fixed a stuck sandbox. Your working tree is safe (it is on your computer); files written only on the sandbox since the last snapshot may be gone. Rerun the command.
 
+### A sandbox is stuck stopping
+
+```text
+boatparty: bp-app-1 (bx_23456789) is stuck stopping: it has been stopping for 16 minutes and the provider's save of its disk keeps failing (snapshot upload failed); forcing it to stop. It keeps its last completed snapshot: anything written on it after that is lost
+```
+
+boat could not save the sandbox's disk, so its stop never finished, and boatparty forced it. Files written only on the sandbox after its last completed snapshot are gone; your working tree is safe. Rerun the command. If it keeps happening on one sandbox, delete it with `boatparty rm` and tell boat support. For the builder, `base build` fails with `stop_timeout` and the next build replaces it; see [Reliability](/docs/reliability#when-a-stop-does-not-finish).
+
 ### Tests are slower or flakier than locally
 
 Look at the CPU steal in the run summary. At 15% or more the host was overloaded, and timing-sensitive tests can fail for that reason. Retry later, or use a larger machine size (`[sandbox] machine = "large"`, within the project's `max_machine`).

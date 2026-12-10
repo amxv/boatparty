@@ -97,6 +97,8 @@ struct ProjectView {
     changes: Option<Changes>,
     current_base: Option<u64>,
     warnings: BTreeMap<String, String>,
+    /// Builders replaced because they could not stop, not yet deleted.
+    retired: BTreeSet<String>,
 }
 
 fn show(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
@@ -123,6 +125,7 @@ fn show(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
             changes: None,
             current_base: None,
             warnings: BTreeMap::new(),
+            retired: BTreeSet::new(),
         };
         match provider.as_deref() {
             Some(provider) if args.refresh => {
@@ -137,12 +140,19 @@ fn show(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
             },
             None => view.provider_error = Some("no API key is stored".to_string()),
         }
+        if let (Some(provider), Some(listed)) = (provider.as_deref(), view.listed.as_deref()) {
+            // A stop stuck past its limit is forced here, saying what that costs.
+            crate::pool::stuck::sweep(&store, provider, ctx.out, &view.name, listed)?;
+        }
         let state = store.load()?;
         let project = state.project(&view.name);
         view.current_base = project
             .and_then(crate::base::record)
             .map(|base| base.built_at);
         view.members = project.map(|pool| pool.members.clone()).unwrap_or_default();
+        view.retired = project
+            .map(|pool| pool.retired_builders.iter().map(|r| r.id.clone()).collect())
+            .unwrap_or_default();
         for member in &mut view.members {
             let Some(id) = &member.id else {
                 continue;
@@ -289,6 +299,8 @@ fn member_json(
         "last_used_at": member.last_used_at,
         "last_run": member.last_run,
         "broken": member.broken.as_ref().map(|broken| broken.reason.clone()),
+        "stopping_since": member.recovery.stopping_since.map(crate::runs::rfc3339),
+        "forced_stop": member.recovery.forced_stop.as_ref().map(super::status::forced_json),
     })
 }
 
@@ -376,6 +388,15 @@ fn render(ctx: &Context, view: &ProjectView, now: u64) {
         }
     }
     for sandbox in untracked(view) {
+        if view.retired.contains(&sandbox.id) {
+            ctx.out.text(format_args!(
+                "  replaced builder {} {} {} (deleted after the next successful base build)",
+                sandbox.name.as_deref().unwrap_or("-"),
+                sandbox.id,
+                sandbox.state
+            ));
+            continue;
+        }
         ctx.out.text(format_args!(
             "  untracked {} {} {} (adopt it with `boatparty pool --refresh`)",
             sandbox.name.as_deref().unwrap_or("-"),

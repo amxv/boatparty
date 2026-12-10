@@ -291,6 +291,7 @@ mod tests {
             snapshot_seconds: None,
             stopped_at_seconds: None,
             restore_entries: None,
+            stop: None,
             error: None,
         }
     }

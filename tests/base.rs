@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 
 #[derive(Clone)]
 struct Box_ {
+    /// The stop the provider reports (null when none was asked for).
+    stop: Value,
     name: String,
     role: String,
     state: &'static str,
@@ -47,6 +49,10 @@ struct World {
     /// After a save under an existing ready name, how many polls still show
     /// the old artifact as ready (a stale answer).
     stale_polls: u32,
+    /// A plain stop of the builder never finishes: its saves keep failing.
+    stop_fails: bool,
+    /// name -> the sandbox its last save came from.
+    sources: BTreeMap<String, String>,
     /// name -> stale polls left.
     stale: BTreeMap<String, u32>,
 }
@@ -60,13 +66,31 @@ fn sandbox_json(id: &str, sandbox: &Box_, hydrated: bool) -> Value {
         "environment": if sandbox.injected_env {json!("named-secrets")} else {sandbox.environment.clone()},
         "environmentVersion": if sandbox.environment.is_string() {Some(1)} else {None},
         "type": "default", "archiveAfter": "2026-11-15T12:15:00Z",
+        "stop": sandbox.stop,
     })
 }
 
-fn snapshot_json(name: &str, status: &str, generation: u32) -> Value {
-    json!({"name": name, "status": status, "sourceSandboxId": "bx_b", "sizeBytes": 4096,
+fn snapshot_json(name: &str, status: &str, generation: u32, source: &str) -> Value {
+    json!({"name": name, "status": status, "sourceSandboxId": source, "sizeBytes": 4096,
            "createdAt": "2026-11-15T00:00:00Z", "type": "default",
            "snapshotId": format!("snap-{generation}")})
+}
+
+fn source_of(world: &World, name: &str) -> String {
+    world
+        .sources
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| "bx_b".to_string())
+}
+
+/// Now, as boat writes times.
+fn now_rfc3339() -> String {
+    let output = std::process::Command::new("date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
 fn not_found() -> Reply {
@@ -145,12 +169,15 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
                     .as_str()
                     .unwrap()
                     .to_string();
-                let id = if role == "builder" {
+                let id = if role == "builder" && !world.sandboxes.contains_key("bx_b") {
                     "bx_b".to_string()
+                } else if role == "builder" {
+                    format!("bx_b{}", world.created)
                 } else {
                     format!("bx_p{}", world.created)
                 };
                 let sandbox = Box_ {
+                    stop: Value::Null,
                     name: body["name"].as_str().unwrap().to_string(),
                     role,
                     state: "idle",
@@ -172,6 +199,8 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
             ("POST", ["saved-snapshots"]) => {
                 let body: Value = serde_json::from_str(&request.body).unwrap();
                 let name = body["name"].as_str().unwrap().to_string();
+                let source = body["sandboxId"].as_str().unwrap().to_string();
+                world.sources.insert(name.clone(), source.clone());
                 let ends = world.save_ends.clone();
                 let replacing = world
                     .snapshots
@@ -187,7 +216,7 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
                 Reply::json(
                     202,
                     &json!({"ok": true, "status": "saving",
-                            "snapshot": snapshot_json(&name, "saving", generation - 1)})
+                            "snapshot": snapshot_json(&name, "saving", generation - 1, &source)})
                     .to_string(),
                 )
             }
@@ -195,7 +224,14 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
                 let listed: Vec<Value> = world
                     .snapshots
                     .iter()
-                    .map(|(name, (status, _))| snapshot_json(name, status, world.generations[name]))
+                    .map(|(name, (status, _))| {
+                        snapshot_json(
+                            name,
+                            status,
+                            world.generations[name],
+                            &source_of(&world, name),
+                        )
+                    })
                     .collect();
                 Reply::json(
                     200,
@@ -207,12 +243,13 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
             }
             ("GET", ["saved-snapshots", name]) => {
                 let generation = world.generations.get(*name).copied().unwrap_or(1);
+                let source = source_of(&world, name);
                 if let Some(left) = world.stale.get_mut(*name).filter(|left| **left > 0) {
                     *left -= 1;
                     return Reply::json(
                         200,
                         &json!({"ok": true,
-                                "snapshot": snapshot_json(name, "ready", generation - 1)})
+                                "snapshot": snapshot_json(name, "ready", generation - 1, &source)})
                         .to_string(),
                     );
                 }
@@ -227,7 +264,7 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
                         Reply::json(
                             200,
                             &json!({"ok": true,
-                                    "snapshot": snapshot_json(name, &shown, generation)})
+                                    "snapshot": snapshot_json(name, &shown, generation, &source)})
                             .to_string(),
                         )
                     }
@@ -240,6 +277,7 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
             },
             (method, ["sandboxes", id, rest @ ..]) => {
                 let hydrate_never = world.hydrate_never;
+                let stop_fails = world.stop_fails;
                 let Some(sandbox) = world.sandboxes.get_mut(*id).filter(|s| !s.deleted) else {
                     return not_found();
                 };
@@ -255,7 +293,18 @@ fn boat(setup: &E2e, world: Shared) -> FakeBoat {
                         Reply::json(202, &operation(id))
                     }
                     ("POST", ["stop"]) => {
-                        sandbox.state = "archived";
+                        let forced = serde_json::from_str::<Value>(&request.body)
+                            .is_ok_and(|body| body["force"] == true);
+                        if stop_fails && !forced {
+                            sandbox.state = "archiving";
+                            sandbox.stop = json!({"id": "stop_1", "status": "failing",
+                                "error": "snapshot upload failed", "requestedAt": now_rfc3339(),
+                                "forced": false});
+                        } else {
+                            sandbox.state = "archived";
+                            sandbox.stop = json!({"id": "stop_1", "status": "completed",
+                                "error": null, "requestedAt": null, "forced": forced});
+                        }
                         Reply::json(202, r#"{"ok":true,"status":"archiving"}"#)
                     }
                     ("POST", ["resume"]) => {
@@ -914,6 +963,165 @@ fn base_status_reports_freshness_and_rm_removes_snapshot_record_and_builder() {
             .iter()
             .any(|m| m["role"] == "builder")
     );
+}
+
+#[test]
+fn a_builder_whose_stop_never_finishes_is_forced_and_replaced_by_the_next_build() {
+    let setup = project("base-stuck-stop");
+    let world = world();
+    world.lock().unwrap().stop_fails = true;
+    let boat = boat(&setup, Arc::clone(&world));
+    let output = setup
+        .cmd(&boat)
+        .env("BOATPARTY_STUCK_STOP_SECONDS", "1")
+        .args(["--json", "base", "build"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(125), "{stderr}");
+    let error = &json_of(&output.stdout)["error"];
+    assert_eq!(error["code"], "stop_timeout", "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("did not finish stopping")
+            && message.contains("keeps failing (snapshot upload failed)")
+            && message.contains("boatparty forced it to stop;")
+            && message.contains("the base was not changed"),
+        "{message}"
+    );
+    assert!(
+        stderr.contains("is stuck stopping") && stderr.contains("after that is lost"),
+        "{stderr}"
+    );
+    let lines = setup.event_lines();
+    let stop = position(&lines, 0, "provider POST /sandboxes/bx_b/stop {}");
+    position(
+        &lines,
+        stop,
+        "provider POST /sandboxes/bx_b/stop {\"force\":true}",
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("POST /saved-snapshots"))
+    );
+    assert_eq!(world.lock().unwrap().sandboxes["bx_b"].state, "archived");
+    let recorded = state(&setup);
+    assert!(recorded["projects"]["app"]["base"].is_null());
+    let builder = &recorded["projects"]["app"]["members"][0];
+    assert!(
+        builder["recovery"]["replace"]
+            .as_str()
+            .unwrap()
+            .contains("its stop did not finish"),
+        "{builder}"
+    );
+    let status = setup
+        .cmd(&boat)
+        .args(["--json", "base", "status"])
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let status = json_of(&status.stdout);
+    assert_shape("base status", &status);
+    assert!(status["builder"]["replace"].is_string(), "{status}");
+
+    // The next build, whose stops work again, makes a new builder through
+    // the isolated create and deletes the old one once the base is saved.
+    world.lock().unwrap().stop_fails = false;
+    let before = setup.event_lines().len();
+    let output = setup
+        .cmd(&boat)
+        .args(["--json", "base", "build"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("replacing the builder bp-app-builder (bx_b)")
+            && stderr.contains("deleted the replaced builder bp-app-builder (bx_b)"),
+        "{stderr}"
+    );
+    let report = json_of(&output.stdout);
+    let new_id = report["base"]["builder_id"].as_str().unwrap().to_string();
+    assert!(new_id != "bx_b" && new_id.starts_with("bx_b"), "{report}");
+    assert_eq!(report["builder"]["created"], true);
+    let lines = setup.event_lines();
+    let create = position(&lines, before, "provider POST /sandboxes ");
+    assert!(
+        lines[create].contains("\"noEnv\":true"),
+        "{}",
+        lines[create]
+    );
+    assert!(lines[create].contains("\"boatparty.no-env\":\"true\""));
+    assert!(!lines[create].contains("\"from\""));
+    let save = position(&lines, create, "provider POST /saved-snapshots");
+    assert!(lines[save].contains(&format!("\"sandboxId\":\"{new_id}\"")));
+    position(&lines, save, "provider DELETE /sandboxes/bx_b ");
+    assert!(world.lock().unwrap().sandboxes["bx_b"].deleted);
+    let recorded = state(&setup);
+    assert!(
+        recorded["projects"]["app"]
+            .get("retired_builders")
+            .is_none()
+    );
+    let builders: Vec<&Value> = recorded["projects"]["app"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "builder")
+        .collect();
+    assert_eq!(builders.len(), 1);
+    assert_eq!(builders[0]["id"], new_id.as_str());
+    assert!(builders[0]["recovery"].get("replace").is_none());
+}
+
+#[test]
+fn a_builder_whose_idle_stop_keeps_failing_is_replaced_without_waiting() {
+    let setup = project("base-failing-stop");
+    let world = world();
+    let boat = boat(&setup, Arc::clone(&world));
+    let first = setup.cmd(&boat).args(["base", "build"]).output().unwrap();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    // Its auto-stop began and the provider cannot save its disk.
+    {
+        let mut world = world.lock().unwrap();
+        let builder = world.sandboxes.get_mut("bx_b").unwrap();
+        builder.state = "archiving";
+        builder.stop = json!({"id": "stop_2", "status": "failing",
+            "error": "snapshot upload failed", "requestedAt": now_rfc3339(), "forced": false});
+    }
+    let before = setup.event_lines().len();
+    let output = setup
+        .cmd(&boat)
+        .args(["--json", "base", "build"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("its stop keeps failing at the provider (snapshot upload failed)"),
+        "{stderr}"
+    );
+    let lines = setup.event_lines();
+    let force = position(
+        &lines,
+        before,
+        "provider POST /sandboxes/bx_b/stop {\"force\":true}",
+    );
+    let create = position(&lines, force, "provider POST /sandboxes ");
+    assert!(
+        !lines[before..create]
+            .iter()
+            .any(|l| l.contains("/sandboxes/bx_b/resume"))
+    );
+    let save = position(&lines, create, "provider POST /saved-snapshots");
+    position(&lines, save, "provider DELETE /sandboxes/bx_b ");
+    assert_ne!(json_of(&output.stdout)["base"]["builder_id"], "bx_b");
 }
 
 #[test]

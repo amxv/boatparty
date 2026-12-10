@@ -67,6 +67,7 @@ The `code` is stable across versions; the `message` is for people and may change
 | `pool_exhausted`, `running_limit`, `daily_start_limit`, `admission_timeout`, `start_rate_limited` | A limit was reached | `boatparty limits` and `boatparty pool`; wait, free sandboxes, or raise the limit. See [Starts, limits and costs](/docs/limits) |
 | `member_in_use`, `already_serving`, `gate_busy`, `base_busy` | Something else is using the sandbox, port or gate | Wait for it, reuse it, or stop the holder named in the message |
 | `restore_stalled`, `ssh_unreachable`, `start_timeout`, `hydration_timeout`, `degraded_timeout`, `tunnel_degraded` | The sandbox is slow or stuck | Retry; boatparty recovers stuck members automatically. See [Reliability and recovery](/docs/reliability) |
+| `stop_timeout` | A stop did not finish, usually because boat cannot save the disk | From `base build`: the builder was forced to stop and the next build replaces it. From `stop --wait`: see [When a stop does not finish](/docs/reliability#when-a-stop-does-not-finish) |
 | `provider_at_capacity`, `concurrency_limit`, `billing`, `provider_error`, `provider_busy` | Boat cannot serve the request right now, or the account needs attention | Retry later; check your boat account and billing |
 | `no_serve_forward` | `url` found nothing (exit 1) | Start a server with `serve --forward`, or check the directory |
 

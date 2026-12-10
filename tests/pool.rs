@@ -34,6 +34,10 @@ struct Fake {
     deleted: bool,
     /// Its file restore reports the phase `stuck`.
     stuck: bool,
+    /// The stop the provider reports.
+    stop: Value,
+    /// A resume while it is stopping is refused as `sandbox_stopping`.
+    refuse_resume: bool,
 }
 
 type Sandboxes = Arc<Mutex<BTreeMap<String, Fake>>>;
@@ -51,6 +55,7 @@ fn sandbox_json(id: &str, fake: &Fake) -> Value {
         "labels": {"boatparty.project": "app", "boatparty.role": "pool"},
         "type": "default", "archiveAfter": "2026-11-15T12:15:00Z",
         "dataExpiredAt": if fake.expired { json!("2026-11-01T00:00:00Z") } else { Value::Null },
+        "stop": fake.stop,
     })
 }
 
@@ -103,6 +108,8 @@ fn pool_boat(sandboxes: Sandboxes) -> FakeBoat {
                     refuse_stop: false,
                     deleted: false,
                     stuck: false,
+                    stop: Value::Null,
+                    refuse_resume: false,
                 };
                 let sandbox = sandbox_json(&id, &fake);
                 all.insert(id, fake);
@@ -144,7 +151,15 @@ fn pool_boat(sandboxes: Sandboxes) -> FakeBoat {
                             );
                         }
                         fake.state = "archived";
+                        fake.stop = json!({"id": "stop_f", "status": "completed", "error": null,
+                            "requestedAt": null, "forced": true});
                         Reply::json(202, r#"{"ok":true}"#)
+                    }
+                    ("POST", ["resume"]) if fake.refuse_resume && fake.state == "archiving" => {
+                        Reply::json(
+                            409,
+                            r#"{"ok":false,"code":"sandbox_stopping","status":409}"#,
+                        )
                     }
                     ("POST", ["resume"]) => {
                         fake.state = "idle";
@@ -187,6 +202,8 @@ fn fakes(entries: &[(&str, &str, &'static str, bool)]) -> Sandboxes {
                         refuse_stop: false,
                         deleted: false,
                         stuck: false,
+                        stop: Value::Null,
+                        refuse_resume: false,
                     },
                 )
             })
@@ -973,4 +990,140 @@ fn wedged_waiter_reports_the_holder_and_its_step() {
         "{error}"
     );
     assert!(deletes(&boat).is_empty());
+}
+
+/// A stop that began long ago and whose saves keep failing.
+fn failing_stop() -> Value {
+    json!({"id": "stop_1", "status": "failing", "error": "snapshot upload failed",
+           "requestedAt": "2026-01-01T00:00:00Z", "lastAttemptAt": null, "endedAt": null,
+           "forced": false})
+}
+
+#[test]
+fn status_forces_a_stuck_stop_and_the_next_bring_up_says_what_was_lost() {
+    let setup = Setup::new("stuck-status");
+    let repo = setup.workspace("work");
+    let machines = fakes(&[
+        ("bx_old", "bp-app-1", "archiving", false),
+        ("bx_two", "bp-app-2", "archiving", false),
+    ]);
+    {
+        let mut all = machines.lock().unwrap();
+        let stuck = all.get_mut("bx_old").unwrap();
+        stuck.stop = failing_stop();
+        stuck.snapshot = true;
+    }
+    let boat = pool_boat(Arc::clone(&machines));
+    setup.write_members(json!([
+        record("bx_old", "bp-app-1", Some(&repo)),
+        record("bx_two", "bp-app-2", None),
+    ]));
+    let output = setup
+        .cmd(&boat, &repo)
+        .args(["--json", "status"])
+        .output()
+        .unwrap();
+    let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("bp-app-1 (bx_old) is stuck stopping")
+            && stderr.contains("keeps failing (snapshot upload failed)")
+            && stderr.contains("anything written on it after that is lost"),
+        "{stderr}"
+    );
+    let stops: Vec<String> = boat
+        .requests()
+        .iter()
+        .filter(|r| r.method == "POST" && r.path.ends_with("/stop"))
+        .map(|r| r.path.clone())
+        .collect();
+    // A stop first seen now is only recorded.
+    assert_eq!(stops, ["/sandboxes/bx_old/stop"]);
+    let status = parse_json(&output.stdout);
+    let row = |name: &str| {
+        status["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row("bp-app-1")["stop"]["status"], "failing");
+    assert!(
+        row("bp-app-1")["forced_stop"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("has been stopping for"),
+        "{status}"
+    );
+    assert!(row("bp-app-1")["forced_stop"]["snapshot_at"].is_string());
+    assert!(row("bp-app-2")["forced_stop"].is_null());
+    assert!(row("bp-app-2")["stopping_since"].is_string(), "{status}");
+    assert_eq!(machines.lock().unwrap()["bx_old"].state, "archived");
+
+    // The next command on it resumes the forced member and says so once.
+    let output = setup.cmd(&boat, &repo).arg("start").output().unwrap();
+    let stderr = text(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("bp-app-1 was force-stopped at")
+            && stderr.contains("anything written on it after that is gone"),
+        "{stderr}"
+    );
+    let member = &setup.state()["projects"]["app"]["members"][0];
+    assert!(member["recovery"].get("forced_stop").is_none(), "{member}");
+    assert!(
+        member["recovery"].get("stopping_since").is_none(),
+        "{member}"
+    );
+}
+
+#[test]
+fn a_bring_up_resumes_a_stuck_stop_and_forces_only_one_the_provider_refuses() {
+    for refuse in [false, true] {
+        let setup = Setup::new(if refuse {
+            "stuck-refused"
+        } else {
+            "stuck-resumed"
+        });
+        let repo = setup.workspace("work");
+        let machines = fakes(&[("bx_old", "bp-app-1", "archiving", false)]);
+        {
+            let mut all = machines.lock().unwrap();
+            let stuck = all.get_mut("bx_old").unwrap();
+            stuck.stop = failing_stop();
+            stuck.refuse_resume = refuse;
+        }
+        let boat = pool_boat(Arc::clone(&machines));
+        setup.write_members(json!([record("bx_old", "bp-app-1", Some(&repo))]));
+        let output = setup.cmd(&boat, &repo).arg("start").output().unwrap();
+        let stderr = text(&output.stderr);
+        assert!(output.status.success(), "{refuse}: {stderr}");
+        let steps: Vec<&str> = boat
+            .requests()
+            .iter()
+            .filter_map(|r| match (r.method.as_str(), r.path.as_str()) {
+                ("POST", p) if p.ends_with("/stop") => Some("force"),
+                ("POST", p) if p.ends_with("/resume") => Some("resume"),
+                _ => None,
+            })
+            .collect();
+        if refuse {
+            // Refused while stopping, forced, then resumed from its snapshot.
+            assert_eq!(steps.first(), Some(&"resume"), "{steps:?}");
+            assert_eq!(
+                steps.iter().filter(|s| **s == "force").count(),
+                1,
+                "{steps:?}"
+            );
+            assert_eq!(steps.last(), Some(&"resume"), "{steps:?}");
+            assert!(stderr.contains("is stuck stopping"), "{stderr}");
+        } else {
+            // A resume ends the stop without losing writes.
+            assert_eq!(steps, ["resume"], "{stderr}");
+            assert!(!stderr.contains("stuck"), "{stderr}");
+        }
+        assert_eq!(machines.lock().unwrap()["bx_old"].state, "idle");
+    }
 }

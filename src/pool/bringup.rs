@@ -362,6 +362,14 @@ pub(super) fn run(
                         }
                         // Refused for now (still stopping) or the answer was lost.
                         None => {
+                            // A resume ends a stuck stop without losing
+                            // writes when the provider takes the machine
+                            // back; one it refuses is forced past the limit.
+                            if sandbox.state == SandboxState::Stopping
+                                && stuck_stop(pool, &member, &sandbox)?
+                            {
+                                deadline = Deadline::after(START_TIMEOUT);
+                            }
                             if deadline.passed() {
                                 return Err(AppError::new(
                                     "start_timeout",
@@ -462,6 +470,19 @@ pub(super) fn run(
             e.with_hint(condition)
         })?
     };
+    if let Some(forced) = &member.recovery.forced_stop {
+        pool.out.note(format_args!(
+            "{} was force-stopped at {} because its stop did not finish ({}); it came back \
+             from its last completed snapshot{}, so anything written on it after that is gone",
+            member.name,
+            crate::runs::rfc3339(forced.at),
+            forced.reason,
+            forced
+                .snapshot_seconds
+                .map(|seconds| format!(" (saved {})", crate::runs::rfc3339(seconds * 1000)))
+                .unwrap_or_default()
+        ));
+    }
     let member = pool.modify(&member, |member| {
         member.last_used_at = system::now_ms();
         member.environment = Some(sandbox.environment.clone());
@@ -478,6 +499,8 @@ pub(super) fn run(
             pool.environment.clone()
         };
         member.recovery.restoring = !sandbox.hydration.is_complete();
+        member.recovery.stopping_since = None;
+        member.recovery.forced_stop = None;
     })?;
     Ok(Up {
         member,
@@ -503,6 +526,45 @@ fn stopped_for(sandbox: &Sandbox, now_ms: u64) -> Option<u64> {
             .map(|at| (now_ms / 1000).saturating_sub(at)),
         _ => None,
     }
+}
+
+/// Look at a member whose stop refused a resume: record when its stop was
+/// first seen, and force it once it is stuck. Returns whether it forced.
+fn stuck_stop(pool: &Pool<'_>, member: &Member, sandbox: &Sandbox) -> Result<bool, AppError> {
+    let current = pool
+        .store
+        .load()?
+        .project(&pool.project)
+        .and_then(|p| p.members.iter().find(|m| m.create_key == member.create_key))
+        .cloned()
+        .unwrap_or_else(|| member.clone());
+    let seen = current.recovery.stopping_since;
+    let look = super::stuck::check(
+        sandbox,
+        seen,
+        system::now_ms(),
+        super::stuck::limit(member.role),
+        false,
+    );
+    if look.since() != seen {
+        super::stuck::record_since(&pool.store, &pool.project, &current, look.since())?;
+    }
+    let super::stuck::StopCheck::Stuck { reason, .. } = look else {
+        return Ok(false);
+    };
+    if super::stuck::recently_forced(&current, system::now_ms()) {
+        return Ok(false);
+    }
+    super::stuck::force(
+        &pool.store,
+        pool.provider,
+        pool.out,
+        &pool.project,
+        &current,
+        sandbox,
+        &reason,
+    )?;
+    Ok(true)
 }
 
 pub(super) fn get(provider: &dyn Provider, id: &str) -> Result<Sandbox, AppError> {

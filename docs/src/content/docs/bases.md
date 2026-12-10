@@ -38,7 +38,19 @@ flowchart LR
 5. Settles the checkout, waits until the builder's files are completely stored, and stops it.
 6. Saves it at boat as the snapshot `bp-<project>`.
 
-The new base is recorded only once the snapshot is ready, so a failed build leaves the previous base in use. The builder starts without the project's environment secrets. Any files your warm command or setup steps write can enter the snapshot. Setup and ensure steps have a 600-second default timeout. Set `timeout_seconds = 1800` on a step that needs longer.
+The new base is recorded only once the snapshot is ready, so a failed build leaves the previous base in use.
+
+### When the builder cannot stop
+
+boat saves a sandbox's disk before every stop. When those saves keep failing, the stop does not finish, and a builder stuck that way never saves a base again. `base build` waits up to 10 minutes for its builder to stop. Past that, or as soon as boat gives up on the stop, it forces the stop and fails with `stop_timeout`:
+
+```text
+boatparty: error: bp-app-builder (bx_b) did not finish stopping: it has been stopping for 10 minutes and the provider's save of its disk keeps failing (snapshot upload failed). boatparty forced it to stop; its warm-up was not saved and the base was not changed
+```
+
+A forced stop keeps the builder's last completed snapshot and loses what was written after it. For a builder that is only the warm-up this build had not saved yet; the previous base stays in use.
+
+The next `base build` replaces a builder whose stop had to be forced, is still stuck, or keeps failing at boat. It creates a new builder the usual way (without secrets, as below), which starts blank, so that build is cold and syncs from scratch. The old builder is deleted once the new base is saved; if that delete fails, the next successful build or `base rm` tries again. `base status` lists both. The builder starts without the project's environment secrets. Any files your warm command or setup steps write can enter the snapshot. Setup and ensure steps have a 600-second default timeout. Set `timeout_seconds = 1800` on a step that needs longer.
 
 ## What a base changes
 
@@ -112,6 +124,8 @@ A first base must still be built by hand with `boatparty base build`; auto-refre
 boatparty base rm                  # delete the snapshot, its record and the builder
 boatparty base rm --keep-builder   # keep the stopped builder, so a later build is incremental
 ```
+
+`base rm` also deletes builders already replaced because they could not stop, even with `--keep-builder`.
 
 New members then start empty again. Existing members are not affected.
 

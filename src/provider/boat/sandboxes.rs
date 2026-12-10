@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::http::{Http, Method};
 use crate::provider::{
     CreateSandbox, Deletion, DeletionStatus, ErrorKind, Hydration, ProviderError, Resumed, Sandbox,
-    SandboxCost, SandboxState, SshAccess,
+    SandboxCost, SandboxState, SshAccess, StopOperation, StopStatus,
 };
 
 /// boat's header that must equal the sandbox id for a delete to be accepted.
@@ -82,6 +82,43 @@ pub struct SandboxBody {
     degraded_since: Option<String>,
     #[serde(default)]
     cost: Option<CostBody>,
+    #[serde(default)]
+    stop: Option<StopBody>,
+}
+
+/// `stop`: the last stop requested through the API, or null.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StopBody {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    requested_at: Option<String>,
+    #[serde(default)]
+    forced: bool,
+}
+
+/// boat's stop statuses. An unknown one is kept as `Unknown`, which never
+/// counts as stuck, rather than failing the whole sandbox.
+fn map_stop(body: StopBody) -> StopOperation {
+    StopOperation {
+        status: match body.status.as_deref() {
+            Some("pending") => StopStatus::Pending,
+            Some("failing") => StopStatus::Failing,
+            Some("completed") => StopStatus::Completed,
+            Some("superseded") => StopStatus::Superseded,
+            Some("failed") => StopStatus::Failed,
+            _ => StopStatus::Unknown,
+        },
+        error: body.error.filter(|error| !error.trim().is_empty()),
+        requested_at: body
+            .requested_at
+            .as_deref()
+            .and_then(crate::runs::parse_rfc3339),
+        forced: body.forced,
+    }
 }
 
 /// `cost`, present only with `include=cost`.
@@ -149,6 +186,7 @@ impl SandboxBody {
                 .and_then(crate::runs::parse_rfc3339)
                 .map(|ms| ms / 1000),
             health: self.health.clone(),
+            stop: self.stop.map(map_stop),
             degraded_since: (self.health.as_deref() == Some("degraded")).then(|| {
                 self.degraded_since
                     .clone()
@@ -570,6 +608,45 @@ mod tests {
             Some("2026-11-15T04:43:00Z")
         );
         assert!(!degraded.restore_stalled);
+    }
+
+    #[test]
+    fn the_stop_operation_is_read_and_unknown_statuses_are_kept() {
+        let stuck = parse(json!({
+            "id": "bx_1", "state": "archiving",
+            "stop": {"id": "stop_1", "status": "failing", "error": "snapshot upload failed",
+                     "requestedAt": "2026-12-04T10:00:00Z", "lastAttemptAt": null,
+                     "endedAt": null, "forced": false}
+        }))
+        .unwrap();
+        let stop = stuck.stop.unwrap();
+        assert_eq!(stop.status, StopStatus::Failing);
+        assert!(stop.status.in_progress());
+        assert_eq!(stop.error.as_deref(), Some("snapshot upload failed"));
+        assert_eq!(
+            stop.requested_at,
+            crate::runs::parse_rfc3339("2026-12-04T10:00:00Z")
+        );
+        assert!(!stop.forced);
+        for (raw, status) in [
+            ("pending", StopStatus::Pending),
+            ("completed", StopStatus::Completed),
+            ("superseded", StopStatus::Superseded),
+            ("failed", StopStatus::Failed),
+            ("paused", StopStatus::Unknown),
+        ] {
+            let sandbox = parse(json!({
+                "id": "bx_1", "state": "ready",
+                "stop": {"status": raw, "error": "", "requestedAt": null, "forced": true}
+            }))
+            .unwrap();
+            let stop = sandbox.stop.unwrap();
+            assert_eq!(stop.status, status, "{raw}");
+            assert_eq!(stop.error, None);
+            assert!(stop.forced);
+        }
+        let never = parse(json!({"id": "bx_1", "state": "ready", "stop": null})).unwrap();
+        assert_eq!(never.stop, None);
     }
 
     #[test]

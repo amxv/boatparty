@@ -165,7 +165,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
 
 ### pool
 
-`boatparty pool [--refresh] [--project NAME]`. `changes` is `null` without `--refresh`; with it, what reconciliation did (`freed` holds `[member, workspace]` pairs). `untracked` lists sandboxes with the project's label but no record. `provider_error` says why the provider's states are missing (members' `state` is then `unknown`).
+`boatparty pool [--refresh] [--project NAME]`. Members' `stopping_since` and `forced_stop` are as in `status`. `changes` is `null` without `--refresh`; with it, what reconciliation did (`freed` holds `[member, workspace]` pairs). `untracked` lists sandboxes with the project's label but no record. `provider_error` says why the provider's states are missing (members' `state` is then `unknown`).
 
 <!-- shape: pool -->
 ```json
@@ -193,7 +193,9 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
           "created_at": 1794730331934,
           "last_used_at": 1794730332265,
           "last_run": { "at": "2026-11-15T08:12:12Z", "kind": "run", "command": "cargo test", "exit_code": 0, "seconds": 5.2 },
-          "broken": null
+          "broken": null,
+          "stopping_since": null,
+          "forced_stop": { "at": "2026-12-04T10:15:00Z", "reason": "it has been stopping for 15 minutes", "snapshot_at": "2026-12-04T09:40:00Z" }
         }
       ],
       "untracked": [ { "id": "bx_34567890", "name": "bp-app-2", "state": "stopped" } ],
@@ -346,7 +348,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
 
 Each published forward has a `kind` of `serve` or `forward`. A lease has a nullable `service` field. A serve records its claimed sandbox ports, local forwards, and whether its command has started.
 
-One entry per member of this project. `state` is `starting`, `running`, `stopping`, `stopped`, `error`, `gone`, `pending` (create not answered yet) or `unknown`; `hydration` is `complete`, `in_progress` or `unknown`. `ssh` gives what scripts need to reach a member with plain `ssh -F <config> <host_alias>`. `broken` gives the reason for pending recovery. `health` and `health_reason` are the provider's last observations. A degraded tunnel permits direct SSH. After a forced restart, `restarted_from` is the Unix timestamp in seconds of the recovered snapshot. Writes made after that snapshot may have been lost. Otherwise this field is `null`. `base` summarizes the project's base snapshot.
+One entry per member of this project. `state` is `starting`, `running`, `stopping`, `stopped`, `error`, `gone`, `pending` (create not answered yet) or `unknown`; `hydration` is `complete`, `in_progress` or `unknown`. `ssh` gives what scripts need to reach a member with plain `ssh -F <config> <host_alias>`. `broken` gives the reason for pending recovery. `health` and `health_reason` are the provider's last observations. A degraded tunnel permits direct SSH. After a forced restart, `restarted_from` is the Unix timestamp in seconds of the recovered snapshot. Writes made after that snapshot may have been lost. Otherwise this field is `null`. `stop` is the provider's last requested stop of the sandbox (`status` is `pending`, `failing`, `completed`, `superseded`, `failed` or `unknown`; `error` says why its saves fail; `forced` is true once a forced stop was accepted), or `null`. `stopping_since` is when boatparty first saw the current stop still in progress, or `null`. `forced_stop` describes a stop boatparty forced because it did not finish: when, why, and when the snapshot the sandbox kept was saved (`snapshot_at`, `null` when the provider did not say). Writes after that snapshot are lost. It is cleared when the member next comes up. `base` summarizes the project's base snapshot.
 
 <!-- shape: status -->
 ```json
@@ -383,7 +385,10 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
       },
       "created_at": 1794730331934,
       "last_used_at": 1794730332265,
-      "broken": null
+      "broken": null,
+      "stop": { "status": "failing", "error": "snapshot upload failed", "forced": false },
+      "stopping_since": "2026-12-04T10:00:00Z",
+      "forced_stop": { "at": "2026-12-04T10:15:00Z", "reason": "it has been stopping for 15 minutes", "snapshot_at": "2026-12-04T09:40:00Z" }
     }
   ],
   "untracked": [ { "id": "bx_34567890", "name": "bp-app-2", "state": "stopped" } ],
@@ -436,6 +441,9 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
     "created_at": 1794730331934,
     "last_used_at": 1794730332265,
     "broken": null,
+    "stop": { "status": "failing", "error": "snapshot upload failed", "forced": false },
+    "stopping_since": "2026-12-04T10:00:00Z",
+    "forced_stop": { "at": "2026-12-04T10:15:00Z", "reason": "it has been stopping for 15 minutes", "snapshot_at": "2026-12-04T09:40:00Z" },
     "created": false,
     "resumed": true,
     "reclaimed": false,
@@ -792,7 +800,10 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
     "ssh": { "host_alias": "bx_23456789", "config": "/Users/me/.local/state/boatparty/ssh/bx_23456789.conf", "known_hosts": "/Users/me/.local/state/boatparty/ssh/bx_23456789.known_hosts", "configured": true },
     "created_at": 1794730331934,
     "last_used_at": 1794730332265,
-    "broken": null
+    "broken": null,
+    "stop": { "status": "failing", "error": "snapshot upload failed", "forced": false },
+    "stopping_since": "2026-12-04T10:00:00Z",
+    "forced_stop": { "at": "2026-12-04T10:15:00Z", "reason": "it has been stopping for 15 minutes", "snapshot_at": "2026-12-04T09:40:00Z" }
   }
 }
 ```
@@ -866,7 +877,7 @@ A gate streams stdout, stderr and events like `run`. Its result names the exact 
 
 `refreshing` indicates a live automatic refresh helper. `last_refresh_error` is its last failure code or `null`. `refresh_detail` gives the UTC timestamp, trigger and underlying message for 24 hours or until a successful build. These fields also appear in the `base` object of `status`.
 
-`base` is the record as in `base build` (`null` without one). `saved` is the saved snapshot at the provider; `staleness` compares the base with its ref now (`behind` in commits, `inputs_changed` lists changed `stale_inputs`); `allowance` is the account's saved-snapshot allowance.
+`base` is the record as in `base build` (`null` without one). `builder.replace` says why the next `base build` replaces the builder instead of reusing it (its stop had to be forced), or is `null`. `retired_builders` lists builders already replaced because they could not stop; each is deleted once a new base is saved. `saved` is the saved snapshot at the provider; `staleness` compares the base with its ref now (`behind` in commits, `inputs_changed` lists changed `stale_inputs`); `allowance` is the account's saved-snapshot allowance.
 
 When the checkout differs from the locally resolved base ref, `staleness.comparison` identifies the checkout and both endpoints of the comparison. `checkout_branch` is null for detached HEAD. `base_commit` is the saved commit. `base_ref` names the comparison ref and `ref_commit` is its current commit, or null if the ref is unavailable locally. A matching checkout omits `comparison`. The `base` summaries in `status` and `init` use the same optional object.
 
@@ -912,11 +923,14 @@ When the checkout differs from the locally resolved base ref, `staleness.compari
   },
   "stale": true,
   "allowance": { "included": 10, "used": 1, "extra": 0, "extra_monthly_dollars": 0.0, "price_per_extra_daily_dollars": 0.056 },
-  "builder": { "name": "bp-app-builder", "id": "bx_b" }
+  "builder": { "name": "bp-app-builder", "id": "bx_b", "replace": "its stop did not finish: it has been stopping for 10 minutes" },
+  "retired_builders": [ { "id": "bx_c", "name": "bp-app-builder", "reason": "its stop keeps failing at the provider (snapshot upload failed)", "retired_at": "2026-12-04T10:20:00Z" } ]
 }
 ```
 
 ### base rm
+
+`retired_builders_deleted` lists the ids of builders replaced because they could not stop that this call deleted; `base rm` deletes them even with `--keep-builder`.
 
 <!-- shape: base rm -->
 ```json
@@ -926,7 +940,8 @@ When the checkout differs from the locally resolved base ref, `staleness.compari
   "snapshot": "bp-app",
   "snapshot_deleted": true,
   "record_removed": true,
-  "builder_deleted": { "name": "bp-app-builder", "id": "bx_b" }
+  "builder_deleted": { "name": "bp-app-builder", "id": "bx_b" },
+  "retired_builders_deleted": ["bx_c"]
 }
 ```
 

@@ -71,6 +71,9 @@ pub struct ProjectState {
     pub refresh_message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vm_notice_day: Option<u64>,
+    /// Builders replaced because they could not stop, not yet deleted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retired_builders: Vec<RetiredBuilder>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -142,6 +145,40 @@ pub struct Recovery {
     /// Unix seconds of the snapshot restored by the last forced stop.
     pub snapshot_seconds: Option<u64>,
     pub rebooted_at: Option<u64>,
+    /// When boatparty first saw the current stop of this sandbox still
+    /// in progress; cleared once it is seen running or stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopping_since: Option<u64>,
+    /// boatparty forced a stop that did not finish; the next bring-up says
+    /// so and clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forced_stop: Option<ForcedStop>,
+    /// The next `base build` replaces this builder instead of reusing it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replace: Option<String>,
+}
+
+/// A stop boatparty forced because it did not finish.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForcedStop {
+    /// Milliseconds since the epoch.
+    pub at: u64,
+    pub reason: String,
+    /// Unix seconds of the last completed snapshot the sandbox kept, when
+    /// the provider said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_seconds: Option<u64>,
+}
+
+/// A builder replaced because it could not stop, kept until the new base
+/// is saved and then deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetiredBuilder {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
+    /// Milliseconds since the epoch.
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -20,6 +20,17 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
     let pool = wctx.pool(ctx);
     let project = pool.project.clone();
     let workspace = wctx.workspace.key();
+    let listed = wait::retry(Duration::from_secs(60), wait::transient, || {
+        wctx.provider.list_by_label(LABEL_PROJECT, &project)
+    })?;
+    // A stop stuck past its limit is forced here, saying what that costs.
+    crate::pool::stuck::sweep(
+        &pool.store,
+        wctx.provider.as_ref(),
+        ctx.out,
+        &project,
+        &listed,
+    )?;
     let state = pool.store.load()?;
     let current_base = state
         .project(&project)
@@ -29,10 +40,10 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
         .project(&project)
         .map(|pool| pool.members.clone())
         .unwrap_or_default();
-
-    let listed = wait::retry(Duration::from_secs(60), wait::transient, || {
-        wctx.provider.list_by_label(LABEL_PROJECT, &project)
-    })?;
+    let retired: Vec<String> = state
+        .project(&project)
+        .map(|p| p.retired_builders.iter().map(|r| r.id.clone()).collect())
+        .unwrap_or_default();
     let mut by_id: BTreeMap<String, Sandbox> = listed
         .into_iter()
         .map(|sandbox| (sandbox.id.clone(), sandbox))
@@ -197,10 +208,44 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
                 broken.reason
             ));
         }
+        if let Some(sandbox) = sandbox
+            && let Some(since) = member.recovery.stopping_since
+            && sandbox.state != SandboxState::Stopped
+        {
+            ctx.out.text(format_args!(
+                "  stopping since {}{}",
+                crate::runs::rfc3339(since),
+                sandbox
+                    .stop
+                    .as_ref()
+                    .filter(|stop| stop.status.in_progress())
+                    .map(|stop| format!(
+                        " (stop {}{})",
+                        stop.status.as_str(),
+                        stop.error
+                            .as_deref()
+                            .map(|e| format!(": {e}"))
+                            .unwrap_or_default()
+                    ))
+                    .unwrap_or_default()
+            ));
+        }
+        if let Some(forced) = &member.recovery.forced_stop {
+            ctx.out.text(format_args!(
+                "  force-stopped at {} ({}); writes after its last completed snapshot were lost",
+                crate::runs::rfc3339(forced.at),
+                forced.reason
+            ));
+        }
     }
     for sandbox in &untracked {
         ctx.out.text(format_args!(
-            "  untracked {} {} {}",
+            "  {} {} {} {}",
+            if retired.contains(&sandbox.id) {
+                "replaced builder, deleted after the next base build:"
+            } else {
+                "untracked"
+            },
             sandbox.name.as_deref().unwrap_or("-"),
             sandbox.id,
             sandbox.state
@@ -263,5 +308,21 @@ pub fn member_json(
         "created_at": member.created_at,
         "last_used_at": member.last_used_at,
         "broken": member.broken.as_ref().map(|broken| broken.reason.clone()),
+        "stop": sandbox.and_then(|s| s.stop.as_ref()).map(|stop| json!({
+            "status": stop.status.as_str(),
+            "error": stop.error,
+            "forced": stop.forced,
+        })),
+        "stopping_since": member.recovery.stopping_since.map(crate::runs::rfc3339),
+        "forced_stop": member.recovery.forced_stop.as_ref().map(forced_json),
+    })
+}
+
+/// A stop boatparty forced, as `--json` shows it.
+pub fn forced_json(forced: &crate::state::ForcedStop) -> Value {
+    json!({
+        "at": crate::runs::rfc3339(forced.at),
+        "reason": forced.reason,
+        "snapshot_at": forced.snapshot_seconds.map(|s| crate::runs::rfc3339(s * 1000)),
     })
 }

@@ -13,6 +13,7 @@ use super::status::member_json;
 use crate::Context;
 use crate::cli::StopArgs;
 use crate::error::AppError;
+use crate::pool::stuck;
 use crate::pool::wait::{self, Deadline};
 use crate::provider::{Hydration, Provider, Sandbox, SandboxState};
 use crate::transport::ssh::SshTarget;
@@ -93,9 +94,32 @@ pub fn run(ctx: &Context, args: &StopArgs) -> Result<u8, AppError> {
     };
 
     if args.wait {
+        let began = crate::system::now_ms();
         let deadline = Deadline::after(STOP_TIMEOUT);
         sandbox = get(provider, &id)?;
         while sandbox.state != SandboxState::Stopped {
+            let look = stuck::check(
+                &sandbox,
+                Some(began),
+                crate::system::now_ms(),
+                STOP_TIMEOUT,
+                requested,
+            );
+            if let stuck::StopCheck::Stuck { reason, since } = look {
+                // Never forced here: the user asked for a stop that keeps
+                // the disk. The next look past the member limit forces it.
+                stuck::record_since(&pool.store, &pool.project, &member, Some(since))?;
+                return Err(AppError::new(
+                    "stop_timeout",
+                    format!("{} ({id}) did not finish stopping: {reason}", member.name),
+                )
+                .with_hint(
+                    "`boatparty start` resumes it, which ends the stop without losing writes \
+                     when the provider can take the machine back; `boatparty status` or \
+                     `boatparty pool` forces a stop stuck for 15 minutes, which loses what was \
+                     written after its last completed snapshot",
+                ));
+            }
             if sandbox.state == SandboxState::Gone || !deadline.tick() {
                 return Err(AppError::new(
                     "stop_timeout",

@@ -688,3 +688,26 @@ Observed by gg-desktop's remote CLI and reported in its commits and docs (the co
 9. **Image accounts.** The image puts a `browser` account in the sandbox user's group (gid 1000), with a default umask of 002 (`ac4e6e221`, 2026-11-28).
 10. **`~/.cache` exception.** Boat's own docs say its snapshot keeps the Playwright and Deno folders under `~/.cache` and nothing else there (cited in `3097f12c3`). This refines section 4, which measured `~/.cache` as lost.
 11. **Starting into the idle stop.** gg lost 69 runs mid-run; about a third began 300 to 360 s after the previous command ended, right at its 5-minute idle stop (`98ca5a684`, 2026-11-30). Its fix confirms the deadline before a command within 90 s of it, which boatparty now does too.
+
+## Stops that do not finish (gg-desktop, 2026-12-04 to 12-06)
+
+**Observed by gg-desktop, not reproduced here.** From 2026-12-04 to 2026-12-06 boat failed every snapshot upload of gg-desktop's builder sandbox. Its stop never completed: the sandbox stayed `stopping` and was billed for the two days, and new sandboxes kept a snapshot 39 commits behind (gg-desktop `1c81859a5`). gg-desktop read `stop.status == "failing"` and `stop.error` from `boat info` to decide to replace that builder; the field was read in its code, not seen raw. Idle auto-stops have also taken nearly 10 minutes there (`7afc5faac`). gg-desktop now forces a stop still in progress after 10 minutes and replaces a builder whose stop keeps failing.
+
+**boat's documentation, read 2026-12-11** ([stop sandbox](https://docs.boat.dev/api/reference/sandboxes/stop-and-archive-sandbox), [stop a sandbox](https://docs.boat.dev/snapshots/stop), [get sandbox](https://docs.boat.dev/api/reference/sandboxes/get-sandbox)):
+
+- `GET /sandboxes/{id}` carries `stop`: the last stop requested through `POST /sandboxes/{id}/stop`, or null. Its `status` is `pending` (saving), `failing` (a save attempt failed and is retried), `completed`, `superseded` (a resume ended it) or `failed`; `error` says why while failing or failed; `requestedAt` is null once it ended; `forced` turns true once a force is accepted. An auto-stop is not a requested stop, so it may not appear there.
+- A stop whose save fails is refused and the sandbox keeps running. boat retries for 5 minutes, then ends the stop `failed`; the sandbox keeps running with all its data and boat keeps trying to save and stop it in the background until it is used or resumed.
+- Billing pauses at the first refused stop, while the stop is `pending` or `failing`, and resumes when the sandbox stops, is resumed, or (after `failed`, or a refused auto-stop) is used again. This contradicts gg-desktop's two billed days, which may predate it; boatparty does not rely on it.
+- `{"force": true}` stops anyway, keeping the last successful snapshot and losing everything written after it; on a pending stop it escalates that stop. With failing saves, the force tries one last save for at most 30 seconds.
+- A resume during `stopping` takes back the same machine, with no restore, and supersedes the stop; when boat cannot take the machine back it answers `409 sandbox_stopping`.
+- After 3 days of failed saves boat forces the stop itself, emailing a day before.
+
+**Measured by boatparty on 2026-12-10** (default-size no-env scratch sandboxes of a scratch project, all deleted afterwards), with a build of this change and `BOATPARTY_STUCK_STOP_SECONDS=0`, since a failing save cannot be caused on purpose:
+
+- `boatparty stop` on a member (`bx_tn7ea5yv`), then `status` at once: the listing showed state `stopping` and `stop: {"status": "pending", "forced": false, "error": null}`, and `status` forced it. `GET /sandboxes/{id}` one second later: `stop.status: "pending"`, `forced: true`, the same `id`, `requestedAt` 20:16:08.627, `lastAttemptAt` 20:16:09.616, `endedAt: null`. So a force on a pending stop escalates that stop, as documented, and a listing carries `stop` too.
+- A `run` right after was refused once while the forced stop finished, then resumed the member, printed the forced-stop note and ran (12.7 s).
+- `base build`: the builder's (`bx_7eghgngd`) stop was forced at once and the build failed with `stop_timeout`; `base status` showed the builder due for replacement. The next `base build` created a new builder (`bx_7cfba2qh`), saved the base from it and then deleted `bx_7eghgngd`.
+
+Not exercised live: a save that keeps failing, a stop that boat ends `failed`, a resume that boat refuses for longer than one attempt, and billing during a refused stop.
+
+**What boatparty does with this.** A bring-up resumes a stopping member first, which keeps its writes. A stop still in progress 15 minutes after boat's `requestedAt`, or after boatparty first saw it stopping (never counted from the auto-stop deadline), is forced when boatparty next looks: a bring-up whose resume boat refuses, `status` or `pool`. The message names the snapshot kept and says that later writes are lost. `base build` forces its builder's stop after 10 minutes, or at once when boat ends it `failed`, and replaces that builder on the next build. Nothing runs between commands, so an idle member stuck stopping is forced only at the next look.

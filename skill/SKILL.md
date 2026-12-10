@@ -112,7 +112,11 @@ Every command that starts, resumes or adopts a member (including `shell`,
 take minutes. When another
 client is bringing up the member, its PID and step appear in the wait message.
 A degraded tunnel still allows direct SSH. Snapshot recovery for a stuck
-member can discard remote writes made since that snapshot.
+member can discard remote writes made since that snapshot. So can a forced
+stop: a stop boat cannot finish (its disk saves fail) is forced after 15
+minutes for members and 10 for the base builder, and the message says
+writes after the last completed snapshot are lost. A `base build` that
+fails with `stop_timeout` replaces its builder on the next build.
 
 ## Cautions
 

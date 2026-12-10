@@ -21,7 +21,7 @@ pub use error::{
 };
 pub use sandbox::{
     CreateSandbox, Deletion, DeletionStatus, Hydration, Resumed, Sandbox, SandboxCost,
-    SandboxState, SshAccess,
+    SandboxState, SshAccess, StopOperation, StopStatus,
 };
 pub use snapshot::{SavedSnapshot, SnapshotAllowance, SnapshotStatus};
 

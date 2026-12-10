@@ -3,6 +3,7 @@
 pub mod build;
 mod inspection;
 pub mod refresh;
+mod replace;
 
 use std::path::Path;
 use std::time::Duration;
@@ -133,6 +134,11 @@ fn status(ctx: &Context, why: bool) -> Result<u8, AppError> {
     let name = project.name();
     let snapshot_name = base::snapshot_name(name);
     let (record, builder) = recorded(ctx, name)?;
+    let retired = Store::new(&ctx.paths)
+        .load()?
+        .project(name)
+        .map(|p| p.retired_builders.clone())
+        .unwrap_or_default();
     let (refreshing, last_refresh_error, refresh_detail) =
         refresh::status(ctx, name, project.config().base.auto_refresh)?;
     let staleness = record
@@ -165,11 +171,30 @@ fn status(ctx: &Context, why: bool) -> Result<u8, AppError> {
             "builder": builder.as_ref().map(|builder| json!({
                 "name": builder.name,
                 "id": builder.id,
+                "replace": builder.recovery.replace,
             })),
+            "retired_builders": retired.iter().map(|r| json!({
+                "id": r.id,
+                "name": r.name,
+                "reason": r.reason,
+                "retired_at": crate::runs::rfc3339(r.at),
+            })).collect::<Vec<_>>(),
         }));
         return Ok(0);
     }
     refresh::print(ctx, refreshing, refresh_detail.as_deref());
+    if let Some(reason) = builder.as_ref().and_then(|b| b.recovery.replace.as_ref()) {
+        ctx.out.text(format_args!(
+            "the builder is replaced by the next `boatparty base build`: {reason}"
+        ));
+    }
+    for r in &retired {
+        ctx.out.text(format_args!(
+            "replaced builder {} ({}) is deleted after the next successful `boatparty base \
+             build` ({})",
+            r.name, r.id, r.reason
+        ));
+    }
     let Some(record) = &record else {
         ctx.out.text(format_args!("project {name} has no base"));
         if let Some(saved) = &saved {
@@ -311,6 +336,7 @@ fn rm(ctx: &Context, args: &BaseRmArgs) -> Result<u8, AppError> {
     if let Some(builder) = &builder {
         pool.refuse_if_leased(builder, "remove the base while a build uses")?;
     }
+    let retired = replace::retired_ids(&pool.store, &name)?;
     let deleted_snapshot = wait::retry(Duration::from_secs(60), wait::transient, || {
         provider.delete_saved_snapshot(&snapshot_name)
     })?;
@@ -329,6 +355,7 @@ fn rm(ctx: &Context, args: &BaseRmArgs) -> Result<u8, AppError> {
             .find(|sandbox| {
                 sandbox.name.as_deref() == Some(builder.name.as_str())
                     && sandbox.state != SandboxState::Gone
+                    && !retired.contains(&sandbox.id)
             })
             .map(|sandbox| sandbox.id),
         };
@@ -338,6 +365,8 @@ fn rm(ctx: &Context, args: &BaseRmArgs) -> Result<u8, AppError> {
         pool.forget(builder)?;
         builder_deleted = Some(json!({"name": builder.name, "id": id}));
     }
+    // Builders replaced because they could not stop go whatever the flags.
+    let retired_deleted = replace::delete_retired(ctx, &pool)?;
 
     if ctx.out.is_json() {
         ctx.out.document(&json!({
@@ -347,6 +376,7 @@ fn rm(ctx: &Context, args: &BaseRmArgs) -> Result<u8, AppError> {
             "snapshot_deleted": deleted_snapshot,
             "record_removed": record.is_some(),
             "builder_deleted": builder_deleted,
+            "retired_builders_deleted": retired_deleted,
         }));
     } else {
         ctx.out.text(if deleted_snapshot {

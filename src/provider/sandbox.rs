@@ -103,6 +103,56 @@ pub struct Sandbox {
     /// while it is stopped.
     pub stopped_at_seconds: Option<u64>,
     pub restore_entries: Option<(u64, u64)>,
+    /// The last stop the provider was asked for, while it reports one.
+    pub stop: Option<StopOperation>,
+}
+
+/// One requested stop, as the provider reports it on the sandbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopOperation {
+    pub status: StopStatus,
+    /// Why its last save attempt failed, while it is failing or failed.
+    pub error: Option<String>,
+    /// When the provider accepted it (milliseconds since the epoch), while
+    /// it is still in progress.
+    pub requested_at: Option<u64>,
+    /// A forced stop was accepted: the sandbox keeps its last completed
+    /// snapshot and loses what was written after it.
+    pub forced: bool,
+}
+
+/// Where a requested stop is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopStatus {
+    /// Accepted; the disk is being saved.
+    Pending,
+    /// A save attempt failed and is retried.
+    Failing,
+    Completed,
+    /// A resume ended it before it completed.
+    Superseded,
+    /// The provider gave up on it; the sandbox keeps running.
+    Failed,
+    /// A status this version does not know; never taken as stuck.
+    Unknown,
+}
+
+impl StopStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Failing => "failing",
+            Self::Completed => "completed",
+            Self::Superseded => "superseded",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Still trying to stop.
+    pub fn in_progress(self) -> bool {
+        matches!(self, Self::Pending | Self::Failing)
+    }
 }
 
 impl Sandbox {
@@ -155,6 +205,7 @@ impl Sandbox {
             snapshot_seconds: None,
             stopped_at_seconds: None,
             restore_entries: None,
+            stop: None,
         }
     }
 }

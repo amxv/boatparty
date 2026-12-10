@@ -26,6 +26,7 @@ use crate::base::{self, BaseRecord};
 use crate::commands::WorkspaceContext;
 use crate::error::AppError;
 use crate::pool::lease::{self, Heartbeat, LeaseTimes};
+use crate::pool::stuck;
 use crate::pool::wait::{self, Deadline};
 use crate::pool::{Pool, Up};
 use crate::provider::{BusyReason, ErrorKind, Provider, Sandbox, SandboxState, SnapshotStatus};
@@ -42,7 +43,8 @@ use crate::system;
 /// before it gives up without stopping it (seconds).
 pub const HYDRATION_TIMEOUT_ENV: &str = "BOATPARTY_HYDRATION_TIMEOUT_SECONDS";
 const HYDRATION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-const STOP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long a stop may take once it has been forced.
+const FORCE_WAIT: Duration = Duration::from_secs(3 * 60);
 const SAVE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Polls to leave between settling and the stop: boat's stop snapshot has
 /// been seen to miss writes made in its last moments.
@@ -100,6 +102,7 @@ pub(crate) fn build(
     let base_ref = reference::resolve(&info, project.config().base.git_ref.as_deref())?;
     let history = project.history();
     let mut pool = wctx.pool(ctx);
+    super::replace::retire_if_stuck(ctx, &pool)?;
     let times = LeaseTimes::from_settings(&wctx.settings);
     let mut phases = Phases::start();
 
@@ -123,7 +126,26 @@ pub(crate) fn build(
             .ok_or_else(|| AppError::new("base_build_failed", "source has no sandbox"))?;
         let mut sandbox = pool.provider.get(id)?;
         if sandbox.state == SandboxState::Stopping {
-            sandbox = wait_stopped(pool.provider, &member, id, interrupts)?;
+            sandbox = match wait_stopped(pool.provider, &member, id, interrupts, false)? {
+                Stop::Done(sandbox) => sandbox,
+                Stop::Stuck(_, reason) => {
+                    return Err(AppError::new(
+                        "stop_timeout",
+                        format!(
+                            "the seed source {} ({id}) did not finish stopping: {reason}; the \
+                             base was not changed. A base build never forces a member's stop, \
+                             which would discard what was written on it after its last \
+                             completed snapshot",
+                            member.name
+                        ),
+                    )
+                    .with_hint(
+                        "`boatparty start` resumes it, which ends a stuck stop without losing \
+                         writes when the provider can take the machine back; `boatparty status` \
+                         forces a stop stuck for 15 minutes",
+                    ));
+                }
+            };
         }
         if member
             .extra
@@ -142,6 +164,7 @@ pub(crate) fn build(
                 "base seed requires a stopped, idle source",
             ));
         }
+        let retired = super::replace::retired_ids(&pool.store, &name)?;
         if pool
             .provider
             .list_by_label(crate::pool::LABEL_PROJECT, &name)?
@@ -149,6 +172,7 @@ pub(crate) fn build(
             .any(|s| {
                 s.name.as_deref() == Some(&base::builder_name(&name))
                     && s.state != SandboxState::Gone
+                    && !retired.contains(&s.id)
             })
             || pool.store.load()?.project(&name).is_some_and(|p| {
                 p.members
@@ -378,7 +402,11 @@ fn sequence(
     wait::retry(Duration::from_secs(60), wait::transient, || {
         provider.stop(&id)
     })?;
-    wait_stopped(provider, &builder, &id, interrupts)?;
+    if let Stop::Stuck(sandbox, reason) = wait_stopped(provider, &builder, &id, interrupts, true)? {
+        return Err(force_builder(
+            ctx, pool, &builder, &sandbox, &reason, interrupts,
+        ));
+    }
     phases.lap("stop");
 
     // 7 and 8. Save, then wait until it is ready.
@@ -424,6 +452,12 @@ fn sequence(
         slot.refresh_started_at = None;
         Ok(())
     })?;
+    // The new base no longer depends on a builder it replaced.
+    if let Err(error) = super::replace::delete_retired(ctx, pool) {
+        ctx.out.note(format_args!(
+            "could not delete the replaced builders: {error}"
+        ));
+    }
     Ok((
         record,
         builder,
@@ -614,17 +648,43 @@ fn wait_hydrated(
     }
 }
 
+/// How a wait for a stop ended.
+enum Stop {
+    Done(Sandbox),
+    /// Still stopping past its limit, or the provider gave up on it.
+    Stuck(Sandbox, String),
+}
+
+/// Wait until `id` is stopped. `asked`: this build requested the stop, so
+/// it began now and a stop the provider gave up on is stuck at once;
+/// otherwise it began when boatparty first saw it. A stop that a force has
+/// taken over is still bounded.
 fn wait_stopped(
     provider: &dyn Provider,
-    builder: &Member,
+    member: &Member,
     id: &str,
     interrupts: &Interrupts,
-) -> Result<Sandbox, AppError> {
-    let deadline = Deadline::after(STOP_TIMEOUT);
+    asked: bool,
+) -> Result<Stop, AppError> {
+    let limit = stuck::limit(member.role);
+    let seen = if asked {
+        Some(system::now_ms())
+    } else {
+        member.recovery.stopping_since
+    };
+    let deadline = Deadline::after(limit + FORCE_WAIT);
     loop {
         let sandbox = get(provider, id)?;
         if sandbox.state == SandboxState::Stopped {
-            return Ok(sandbox);
+            return Ok(Stop::Done(sandbox));
+        }
+        let look = stuck::check(&sandbox, seen, system::now_ms(), limit, asked);
+        if let stuck::StopCheck::Stuck { reason, .. } = look {
+            return Ok(Stop::Stuck(sandbox, reason));
+        }
+        if !asked && look == stuck::StopCheck::Clear && sandbox.state != SandboxState::Error {
+            // No longer stopping: the caller judges what it is now.
+            return Ok(Stop::Done(sandbox));
         }
         if sandbox.state == SandboxState::Gone
             || sandbox.state == SandboxState::Error
@@ -634,13 +694,72 @@ fn wait_stopped(
                 "stop_timeout",
                 format!(
                     "{} ({id}) is {} rather than stopped; the base was not changed",
-                    builder.name, sandbox.state
+                    member.name, sandbox.state
                 ),
             ));
         }
-        // A cancel here leaves a stopping builder, which is harmless.
+        // A cancel here leaves a stopping builder; the next build checks
+        // whether its stop finished.
         cancelled(interrupts)?;
     }
+}
+
+/// The builder's stop did not finish: force it, mark the builder for
+/// replacement and say what happened. Returns the build's error.
+fn force_builder(
+    ctx: &Context,
+    pool: &Pool<'_>,
+    builder: &Member,
+    sandbox: &Sandbox,
+    reason: &str,
+    interrupts: &Interrupts,
+) -> AppError {
+    let id = sandbox.id.as_str();
+    // Marked first, so a failed force still leads to a replacement.
+    let _ = pool.modify(builder, |m| {
+        m.recovery.replace = Some(format!("its stop did not finish: {reason}"));
+    });
+    let forced = stuck::force(
+        &pool.store,
+        pool.provider,
+        ctx.out,
+        &pool.project,
+        builder,
+        sandbox,
+        reason,
+    );
+    let outcome = match forced {
+        Ok(()) => {
+            let deadline = Deadline::after(FORCE_WAIT);
+            let stopped = loop {
+                match get(pool.provider, id) {
+                    Ok(now) if now.state == SandboxState::Stopped => break true,
+                    _ if !deadline.tick() || interrupts.exit_status().is_some() => break false,
+                    _ => {}
+                }
+            };
+            if stopped {
+                "boatparty forced it to stop".to_string()
+            } else {
+                "boatparty forced it to stop, but it has not stopped yet".to_string()
+            }
+        }
+        Err(error) => format!(
+            "forcing it to stop failed too ({error}), so it may still be running and billed"
+        ),
+    };
+    AppError::new(
+        "stop_timeout",
+        format!(
+            "{} ({id}) did not finish stopping: {reason}. {outcome}; its warm-up was not saved \
+             and the base was not changed",
+            builder.name
+        ),
+    )
+    .with_hint(
+        "the next `boatparty base build` replaces it with a new builder, which starts blank, \
+         and deletes it once the new base is saved; `boatparty base status` shows it",
+    )
 }
 
 /// Save the stopped builder under `name` and wait until the save is ready.
