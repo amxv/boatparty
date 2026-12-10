@@ -114,33 +114,35 @@ impl E2e {
     }
 
     pub fn cmd(&self, boat: &FakeBoat) -> assert_cmd::Command {
-        let path = format!(
-            "{}:{}",
-            self.root.path().join("bin").display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        let mut command = boatparty(&self.home());
-        command
-            .current_dir(self.repo())
-            .env("BOATPARTY_BOAT_API_URL", boat.url())
-            .env("BOATPARTY_POLL_MS", "10")
-            .env("BOATPARTY_RUNNER_REPO", self.remote().join("app"))
-            .env("BOATPARTY_RUNNER_STATE", self.remote().join(".boatparty"))
-            .env("BOATPARTY_RUNNER_JOBS", self.root.path().join("jobs"))
-            .env("PATH", path)
-            .env_remove("FAKE_SSH_CHECK")
-            .env_remove("BOATPARTY_SIGNED_URL_MIN_BYTES");
-        command
+        assert_cmd::Command::from_std(self.spawn_cmd(boat))
+    }
+
+    /// Capture output through the end of the detached idle helper. It redirects
+    /// standard I/O, so give it a spare copy of the stdout pipe. The test reader
+    /// receives EOF only when the helper exits, including its final lease check.
+    pub fn cmd_wait_idle(&self, boat: &FakeBoat) -> assert_cmd::Command {
+        let mut command = self.command(boat, "sh");
+        command.args([
+            "-c",
+            r#"exec 3>&1; exec "$@""#,
+            "sh",
+            env!("CARGO_BIN_EXE_boatparty"),
+        ]);
+        assert_cmd::Command::from_std(command)
     }
 
     /// `cmd` as a std command, for a client a test spawns and kills.
     pub fn spawn_cmd(&self, boat: &FakeBoat) -> std::process::Command {
+        self.command(boat, env!("CARGO_BIN_EXE_boatparty"))
+    }
+
+    fn command(&self, boat: &FakeBoat, program: &str) -> std::process::Command {
         let path = format!(
             "{}:{}",
             self.root.path().join("bin").display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let mut command = super::isolated(env!("CARGO_BIN_EXE_boatparty"));
+        let mut command = super::isolated(program);
         command
             .current_dir(self.repo())
             .env("BOATPARTY_HOME", self.home())
@@ -302,33 +304,21 @@ impl E2e {
         boat
     }
 
-    /// How many TTL changes the fake has seen.
-    pub fn patches(&self) -> usize {
+    /// Count only the requested deadline, so a lease renewal cannot stand
+    /// in for an idle update or vice versa.
+    pub fn patches(&self, ttl_seconds: u64) -> usize {
+        let body = format!(r#" {{"ttlSeconds":{ttl_seconds}}}"#);
         self.event_lines()
             .iter()
-            .filter(|line| line.starts_with("provider PATCH"))
+            .filter(|line| line.starts_with("provider PATCH ") && line.ends_with(&body))
             .count()
     }
 
-    /// Wait (up to 10 s) until more than `before` TTL changes were seen: the
-    /// detached idle helper's, after a command that ended.
-    pub fn wait_patches(&self, before: usize) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::time::Instant::now() < deadline {
-            if self.patches() > before {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        false
-    }
-
-    /// `start`, then wait for the idle helper it starts to set the idle
-    /// deadline, so its provider calls do not mix with the next command's.
+    /// Finish the startup idle helper before another command uses its member.
     pub fn start(&self, boat: &FakeBoat) {
-        let before = self.patches();
-        self.cmd(boat).arg("start").assert().success();
-        assert!(self.wait_patches(before), "start set no idle deadline");
+        let before = self.patches(300);
+        self.cmd_wait_idle(boat).arg("start").assert().success();
+        assert!(self.patches(300) > before, "start set no idle deadline");
     }
 
     pub fn event_lines(&self) -> Vec<String> {

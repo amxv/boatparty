@@ -784,14 +784,14 @@ fn launch_and_load_leave_the_member_at_the_idle_deadline() {
 
     // A warm load holds a lease while it syncs, and the last leaver's
     // helper sets the idle deadline again.
-    let before = setup.patches();
+    let before = setup.patches(300);
     setup
-        .cmd(&boat)
+        .cmd_wait_idle(&boat)
         .env("FAKE_SSH_CHECK", "0")
         .arg("sync")
         .assert()
         .success();
-    assert!(setup.wait_patches(before), "load set no idle deadline");
+    assert!(setup.patches(300) > before, "load set no idle deadline");
     assert!(last_patch(&setup).ends_with("{\"ttlSeconds\":300}"));
     let state: Value = serde_json::from_str(
         &std::fs::read_to_string(setup.home().join("state/state.json")).unwrap(),

@@ -492,8 +492,6 @@ pub fn idle_helper(paths: &Paths, project: &str, member_id: &str) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
     use super::*;
     use crate::pool::new_member;
 
@@ -566,36 +564,44 @@ mod tests {
     }
 
     #[test]
+    fn the_first_heartbeat_does_not_wait_for_the_periodic_interval() {
+        let (extended, calls) = mpsc::channel();
+        let _heartbeat = Heartbeat::start(Duration::ZERO, Duration::from_secs(3600), move || {
+            move || {
+                extended.send(()).unwrap();
+                true
+            }
+        });
+        calls
+            .recv_timeout(Duration::from_secs(10))
+            .expect("initial extension");
+    }
+
+    #[test]
     fn a_member_in_use_keeps_being_extended_until_its_user_lets_go() {
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&calls);
-        let mut heartbeat =
-            Heartbeat::start(Duration::ZERO, Duration::from_millis(60), move || {
-                move || {
-                    recorded.lock().unwrap().push(("bx_test", 900));
-                    true
-                }
-            });
-        std::thread::sleep(Duration::from_millis(20));
-        // At least the immediate push; a slow machine may already have
-        // reached the next tick.
-        assert!(
-            !calls.lock().unwrap().is_empty(),
-            "the deadline moves at once"
-        );
-        std::thread::sleep(Duration::from_millis(250));
+        let (extended, calls) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let mut heartbeat = Heartbeat::start(Duration::ZERO, Duration::from_millis(1), move || {
+            move || {
+                extended.send(()).unwrap();
+                paused.recv().unwrap();
+                true
+            }
+        });
+        let limit = Duration::from_secs(10);
+        for _ in 0..2 {
+            calls.recv_timeout(limit).expect("lease extension");
+            resume.send(()).unwrap();
+        }
+        // Stop with an extension in flight. Once released, the worker must
+        // exit (dropping its sender) without starting another extension.
+        calls.recv_timeout(limit).expect("periodic extension");
         heartbeat.stop();
-        let extended = calls.lock().unwrap().len();
-        assert!(extended >= 3, "only {extended} extensions");
-        assert!(
-            calls
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|call| *call == ("bx_test", 900))
+        resume.send(()).unwrap();
+        assert_eq!(
+            calls.recv_timeout(limit),
+            Err(RecvTimeoutError::Disconnected)
         );
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(calls.lock().unwrap().len(), extended, "extended after stop");
     }
 
     fn scratch_store(label: &str) -> (Store, PathBuf) {

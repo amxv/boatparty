@@ -407,10 +407,10 @@ fn a_refused_signed_upload_falls_back_to_ssh_and_reports_no_url() {
     let setup = E2e::new("upload-refused");
     let boat = setup.boat_with_uploads(500);
     setup.start(&boat);
-    let before = setup.patches();
+    let before = setup.patches(300);
     write(&setup.repo().join("payload.txt"), &noise(1));
     let output = setup
-        .cmd(&boat)
+        .cmd_wait_idle(&boat)
         .env("FAKE_SSH_CHECK", "0")
         .env("BOATPARTY_SIGNED_URL_MIN_BYTES", "1024")
         .args(["--json", "sync"])
@@ -432,18 +432,18 @@ fn a_refused_signed_upload_falls_back_to_ssh_and_reports_no_url() {
 
     // Small packs never ask the provider for anything: the only calls are
     // the detached idle helper's, after the sync ended.
-    assert!(setup.wait_patches(before), "the sync set no idle deadline");
+    assert!(setup.patches(300) > before, "the sync set no idle deadline");
     let _ = fs::remove_file(setup.events());
     write(&setup.repo().join("small.txt"), "small\n");
     let output = setup
-        .cmd(&boat)
+        .cmd_wait_idle(&boat)
         .env("FAKE_SSH_CHECK", "0")
         .args(["--json", "sync"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_eq!(json_doc(&output.stdout)["pack_route"], "ssh");
-    assert!(setup.wait_patches(0), "the sync set no idle deadline");
+    assert!(setup.patches(300) > 0, "the sync set no idle deadline");
     for line in setup
         .event_lines()
         .iter()

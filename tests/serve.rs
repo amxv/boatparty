@@ -808,19 +808,16 @@ fn a_second_run_snapshots_only_after_the_first_copies_back() {
         started.display(),
         resume.display()
     );
+    // The holder has a freshly confirmed idle deadline. Only the waiter
+    // needs an immediate lease renewal.
+    let before = setup.patches(240);
     let mut first = setup
         .spawn_cmd(&boat)
+        .env("FAKE_SSH_CHECK", "0")
         .args(["run", "--sh", &cmd])
         .spawn()
         .unwrap();
     assert!(eventually(Duration::from_secs(15), || started.exists()));
-    assert!(eventually(Duration::from_secs(10), || setup
-        .event_lines()
-        .iter()
-        .any(
-            |line| line.starts_with("provider PATCH") && line.contains("240")
-        )));
-    let before = setup.patches();
     let log = dir.join("wait.log");
     let mut next = setup
         .spawn_cmd(&boat)
@@ -834,7 +831,7 @@ fn a_second_run_snapshots_only_after_the_first_copies_back() {
             .unwrap()
             .contains(&format!("(pid {})", first.id()))
     }));
-    let renewed_while_queued = setup.wait_patches(before);
+    let renewed_while_queued = eventually(Duration::from_secs(10), || setup.patches(240) > before);
     // A stopped machine can retain an answering SSH master. The waiter
     // must consult Boat and resume before allowing the second command.
     fs::write(&stopped, "").unwrap();
