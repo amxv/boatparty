@@ -448,6 +448,12 @@ fn end_of_stdin_terminates_the_commands_whole_process_group() {
 /// group of its own (an app's sidecar, a shell with job control) stops with
 /// it. A daemon that left the session with setsid is not the command's any
 /// more and keeps running. Linux only: the session is read from /proc.
+///
+/// Each child writes its own pid file once it has made its group or left
+/// the session, after a short pause, so the cancel comes only after that.
+/// A pid file the shell writes (`$!`) exists before the child has done
+/// either, and a cancel then rightly stops a daemon that is still in the
+/// session: the test failed that way about once in 50 runs on a busy machine.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_cancel_stops_process_groups_the_command_started_but_not_its_daemons() {
@@ -458,12 +464,19 @@ fn a_cancel_stops_process_groups_the_command_started_but_not_its_daemons() {
     run(&local, &host, &mut Vec::new(), "true");
     let group_file = root.path().join("group.pid");
     let daemon_file = root.path().join("daemon.pid");
+    // Pause, detach (`setpgrp` or `setsid`), then record the pid atomically.
+    let child = |detach: &str, file: &Path| {
+        format!(
+            "perl -MPOSIX -e 'select(undef, undef, undef, 0.2); {detach}; $SIG{{TERM}} = \"IGNORE\" if $ARGV[1]; \
+             open(my $f, \">\", \"$ARGV[0].tmp\") or die; print $f $$; close $f; rename(\"$ARGV[0].tmp\", $ARGV[0]) or die; \
+             exec \"sleep\", 120' '{}'",
+            file.display()
+        )
+    };
     let command = format!(
-        "perl -e 'setpgrp(0, 0); $SIG{{TERM}} = \"IGNORE\"; exec \"sleep\", 120' & echo $! > '{}'; \
-         perl -MPOSIX -e 'POSIX::setsid(); exec \"sleep\", 120' </dev/null >/dev/null 2>&1 & echo $! > '{}'; \
-         sleep 120",
-        group_file.display(),
-        daemon_file.display()
+        "{} 1 & {} 0 </dev/null >/dev/null 2>&1 & sleep 120",
+        child("setpgrp(0, 0)", &group_file),
+        child("POSIX::setsid() >= 0 or die", &daemon_file)
     );
     let mut runner = host
         .command(&[
