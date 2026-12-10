@@ -18,7 +18,7 @@ use crate::provider::{
     SandboxState,
 };
 use crate::starts::StartFailure;
-use crate::state::{LeaseKind, Member, Role, SyncState};
+use crate::state::{Member, Role, SyncState};
 use crate::system;
 use crate::transport::ssh::{self, SshTarget, shell_quote};
 
@@ -373,16 +373,12 @@ pub(super) fn run(
             ));
         }
     }
-    let wait_for_restore = member
-        .leases
-        .iter()
-        .any(|l| l.pid == std::process::id() && l.kind == LeaseKind::Run)
-        && (started || member.recovery.restoring || !sandbox.hydration.is_complete());
-    let (sandbox, restore_wait) = if wait_for_restore {
-        recovery::wait_restore(pool, &member, sandbox, options.ttl_seconds)?
-    } else {
-        (sandbox, Duration::ZERO)
-    };
+    // Nothing starts on a member whose files are still arriving, whatever
+    // the command: work on boat's lazy restore layer is slow and some of it
+    // fails outright. Every bring-up (and so every resume, adoption and
+    // recovery) waits here and reports progress, as `pool warm` does.
+    let (sandbox, restore_wait) =
+        recovery::wait_restore(pool, &member, sandbox, options.ttl_seconds)?;
     if sandbox.degraded_since.is_some() {
         pool.out.note(format_args!(
             "{}: {}. Using direct SSH",

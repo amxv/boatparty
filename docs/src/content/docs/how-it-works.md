@@ -56,7 +56,7 @@ If the member is already running and boatparty has a live SSH connection to it, 
 
 Otherwise boatparty creates the sandbox (for a new member) or resumes it (for a stopped one), waits for it to run, authorizes boatparty's own SSH key, and pins the sandbox's host key so later connections are verified. You will see a line like `boatparty: creating bp-app-1 (default machine)` or `boatparty: resuming bp-app-1`.
 
-A resumed sandbox sometimes lands on a new physical machine. Its disk then arrives lazily in the background (boat calls this *hydration*), and boatparty waits until the restore is complete before syncing, printing progress once a minute. [Reliability and recovery](/docs/reliability) covers what happens when a restore is slow or stuck.
+A resumed sandbox sometimes lands on a new physical machine. Its disk then arrives lazily in the background (boat calls this *hydration*), and every boatparty command waits until the restore is complete before syncing or running anything, printing progress once a minute. [Reliability and recovery](/docs/reliability) covers what happens when a restore is slow or stuck.
 
 ### 3. Sync the working tree
 

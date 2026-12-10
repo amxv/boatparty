@@ -175,7 +175,7 @@ Exit status: the check's own; 125; 130 or 143. Guide: [Checking commits with gat
 boatparty start
 ```
 
-Creates or resumes this workspace's sandbox and connects, without running anything. It holds no lease afterwards, so the sandbox stops after `idle_minutes` if nothing uses it. When the account's included VM hours are used up, a start reports it once per project per UTC day.
+Creates or resumes this workspace's sandbox, waits until its files are fully restored, and connects, without running anything. It holds no lease afterwards, so the sandbox stops after `idle_minutes` if nothing uses it. When the account's included VM hours are used up, a start reports it once per project per UTC day.
 
 ### stop
 

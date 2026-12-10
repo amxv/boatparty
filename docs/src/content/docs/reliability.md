@@ -56,17 +56,18 @@ Problems before launch are safer to retry, because nothing has run yet. If an SS
 
 ## When a sandbox is restoring its files
 
-When boat resumes a stopped sandbox onto a new machine, the disk arrives lazily in the background. Files are listed immediately but their content is fetched on first access, which makes everything slow and some tools misbehave. boatparty waits for the restore to finish before syncing, and reports progress once a minute:
+When boat resumes a stopped sandbox onto a new machine, the disk arrives lazily in the background. Files are listed immediately but their content is fetched on first access, which makes everything slow and some tools misbehave. Every command that brings a sandbox up waits for the restore to finish before it syncs or runs anything: `run`, `serve`, `shell`, `pipe`, `sync`, `fetch`, `forward`, `expose`, `desktop`, `service`, `gate`, `start`, `pool warm` and base builds, with or without `--member`. It reports progress once a minute, and once more when the files are complete:
 
 ```text
 boatparty: bp-app-1 restoring: 18233 of 22533 entries, 60s elapsed
+boatparty: bp-app-1 restored its files in 95s
 ```
 
 While a sandbox is restoring:
 
-- `run` and `serve` wait before syncing; `stop` waits before stopping.
+- Commands wait before syncing or running anything; `stop` waits before stopping. A command on a sandbox whose files are complete and whose SSH connection is live makes no provider call and never waits.
 - boatparty never lets the sandbox stop for idleness, and pushes its idle deadline past the restore, so the next command does not have to start over.
-- A restore that makes no progress for 10 minutes, or takes longer than 30 minutes overall, is treated as **stalled** and triggers recovery (below).
+- A restore that reports progress but makes none for 10 minutes, or takes longer than 30 minutes overall, is treated as **stalled** and triggers recovery (below). When boat reports no progress at all (as for a freshly forked sandbox), only the 30-minute limit applies.
 
 ### Waiting for another process
 
@@ -94,7 +95,7 @@ flowchart TD
     REP --> OK
 ```
 
-1. **Keep it** if replacing it would do more harm than good: another command still holds a lease on it, or the day's start window is full so no replacement could start. The member keeps serving commands, with a note, and is replaced at the first start that can be made.
+1. **Keep it** if replacing it would do more harm than good: another command still holds a lease on it, or the day's start window is full so no replacement could start. The member keeps serving commands, with a note, and is replaced at the first start that can be made. Commands still wait for its files: while its restore stays stuck they fail with `restore_stalled` rather than run on a half-restored disk.
 2. **Restart from a snapshot.** If the sandbox's disk had finished restoring and boat holds a completed snapshot, boatparty force-stops it and resumes from that snapshot. This is fast and keeps almost everything, but **writes made after the snapshot can be lost**:
 
    ```text

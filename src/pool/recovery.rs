@@ -217,6 +217,12 @@ fn seconds_env(key: &str, fallback: u64) -> Duration {
     )
 }
 
+/// Wait until the member's files are fully restored, reporting progress
+/// once a minute. A restore that reports progress but makes none for the
+/// stall limit, that the provider reports failing for that long, or that
+/// outlasts the overall timeout is `restore_stalled`, which starts recovery.
+/// A restore that reports no progress at all is judged by the timeout only,
+/// as the idle helper judges it.
 pub(super) fn wait_restore(
     pool: &Pool<'_>,
     member: &Member,
@@ -230,10 +236,9 @@ pub(super) fn wait_restore(
     let stall = seconds_env(super::lease::STALL_LIMIT_ENV, 600);
     step(pool, member, "restoring files", timeout)?;
     let began = Instant::now();
-    let mut changed = began;
+    let mut watch = super::lease::StallWatch::default();
     let mut last_report = None;
     let mut last_extension = None;
-    let mut progress = None;
     loop {
         if sandbox.state != SandboxState::Running {
             return Err(AppError::new(
@@ -242,21 +247,21 @@ pub(super) fn wait_restore(
             ));
         }
         if sandbox.hydration.is_complete() {
+            pool.out.note(format_args!(
+                "{} restored its files in {}s",
+                member.name,
+                began.elapsed().as_secs()
+            ));
             return Ok((sandbox, began.elapsed()));
         }
-        if let Some(reason) = sandbox.missing_restore_file() {
+        if let Some(reason) = watch.look(&sandbox, Instant::now(), stall) {
             return Err(AppError::new("restore_stalled", reason));
         }
-        let percent = match sandbox.hydration {
-            Hydration::InProgress { percent } => percent,
-            _ => None,
-        };
-        let observed = (sandbox.restore_entries, percent);
-        if progress != Some(observed) {
-            progress = Some(observed);
-            changed = Instant::now()
-        }
         if last_report.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(60)) {
+            let percent = match sandbox.hydration {
+                Hydration::InProgress { percent } => percent,
+                _ => None,
+            };
             let progress = sandbox
                 .restore_entries
                 .map(|(n, m)| format!("{n} of {m} entries"))
@@ -269,7 +274,7 @@ pub(super) fn wait_restore(
             ));
             last_report = Some(Instant::now());
         }
-        if began.elapsed() >= timeout || changed.elapsed() >= stall {
+        if began.elapsed() >= timeout {
             return Err(AppError::new(
                 "restore_stalled",
                 format!(

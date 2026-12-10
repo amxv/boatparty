@@ -97,7 +97,7 @@ A new member has to receive the project, install dependencies and build from scr
 
 ### "restoring: ... entries"
 
-The sandbox resumed onto a new machine and its disk is being restored. boatparty waits for it to finish before syncing, then continues. If the restore stops progressing for 10 minutes, boatparty recovers the sandbox automatically. See [Reliability and recovery](/docs/reliability).
+The sandbox resumed onto a new machine and its disk is being restored. boatparty waits for it to finish before syncing or running anything, prints `restored its files in Ns`, then continues. If the restore stops progressing for 10 minutes, boatparty recovers the sandbox automatically. See [Reliability and recovery](/docs/reliability).
 
 ### A sandbox was restarted or replaced
 

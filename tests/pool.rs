@@ -809,11 +809,13 @@ fn a_member_whose_restore_is_stuck_is_marked_broken_and_replaced_at_its_next_sta
     let boat = pool_boat(Arc::clone(&sandboxes));
     setup.write_members(json!([record("bx_old", "bp-app-1", Some(&repo))]));
 
-    // The idle helper start leaves behind sees the stuck restore.
+    // The idle helper a finished command leaves behind sees the stuck
+    // restore. (A command itself would wait for the restore and find the
+    // stall there, which starts recovery at once.)
     setup
         .cmd(&boat, &repo)
         .env("BOATPARTY_RESTORE_STALL_SECONDS", "0")
-        .arg("start")
+        .args(["__idle", "app", "bx_old"])
         .assert()
         .success();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -836,8 +838,9 @@ fn a_member_whose_restore_is_stuck_is_marked_broken_and_replaced_at_its_next_sta
     assert_eq!(status["members"][0]["broken"], broken);
     assert!(deletes(&boat).is_empty());
 
-    // With today's starts used up, it is kept and used as it is: deleting
-    // it would leave the workspace with nothing.
+    // With today's starts used up, it is kept: deleting it would leave the
+    // workspace with nothing. Nothing runs on its unfinished restore either,
+    // so the command fails once the restore is seen stuck.
     let account = setup.home().join("config/account.toml");
     let before = std::fs::read_to_string(&account).unwrap();
     std::fs::write(
@@ -849,10 +852,20 @@ fn a_member_whose_restore_is_stuck_is_marked_broken_and_replaced_at_its_next_sta
     let mut state = setup.state();
     state["starts"] = json!([{"at": now_ms() - 60_000, "project": "app", "done_at": now_ms()}]);
     std::fs::write(&state_file, state.to_string()).unwrap();
-    let output = setup.cmd(&boat, &repo).arg("start").output().unwrap();
+    let output = setup
+        .cmd(&boat, &repo)
+        .env("BOATPARTY_RESTORE_STALL_SECONDS", "0")
+        .args(["--json", "start"])
+        .output()
+        .unwrap();
     let stderr = text(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
+    assert_eq!(output.status.code(), Some(125), "{stderr}");
+    assert_eq!(
+        parse_json(&output.stdout)["error"]["code"],
+        "restore_stalled"
+    );
     assert!(stderr.contains("cannot start today"), "{stderr}");
+    assert!(!stderr.contains("restored its files"), "{stderr}");
     assert!(deletes(&boat).is_empty());
     assert_eq!(
         setup.state()["projects"]["app"]["members"][0]["id"],

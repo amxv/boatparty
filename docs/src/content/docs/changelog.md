@@ -10,6 +10,10 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
+## Unreleased
+
+- Every command now waits until a resumed or adopted sandbox has fully restored its files before it starts work, and prints the same `restoring: N of M entries` progress as `pool warm`, then `restored its files in Ns`. Before, only `run` and `pool warm` waited: `shell`, `pipe`, `sync`, `fetch`, `forward`, `expose`, `desktop`, `service`, `start` and base builds ran on a half-restored disk, and `serve` started anyway after 30 minutes. A restore for which boat reports no progress is no longer declared stuck after 10 minutes; the 30-minute limit still applies.
+
 ## 0.7.5 - 2026-12-01
 
 - 0.7.4 was tagged but never published because a new test needed `timeout`, which macOS lacks. Its changes ship here.

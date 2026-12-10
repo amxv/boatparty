@@ -106,6 +106,7 @@ pub fn apply(
             if !pending.bring_up_claimed_by_other() {
                 pending.id = Some(sandbox.id.clone());
                 pending.recovery.base_pin = super::base_pin(sandbox);
+                pending.recovery.restoring = !sandbox.hydration.is_complete();
                 changes.adopted.push(Named::of(pending));
             }
             continue;
@@ -117,6 +118,8 @@ pub fn apply(
         let mut member = new_member(name, new_key(), None, now);
         member.id = Some(sandbox.id.clone());
         member.recovery.base_pin = super::base_pin(sandbox);
+        // Never the warm path until a bring-up has seen its files complete.
+        member.recovery.restoring = !sandbox.hydration.is_complete();
         member.last_used_at = 0;
         changes.adopted.push(Named::of(&member));
         pool.members.push(member);
@@ -348,6 +351,22 @@ mod tests {
         // Idempotent.
         let (changes, _) = run(&mut pool, &listed, &[]);
         assert!(changes.is_empty(), "{changes:?}");
+    }
+
+    #[test]
+    fn an_adopted_sandbox_still_restoring_is_kept_off_the_warm_path() {
+        let mut pool = ProjectState::default();
+        pool.members.push(member("bp-app-1", None, Some("/w")));
+        let mut pending = sandbox("bx_1", "bp-app-1", SandboxState::Running);
+        pending.hydration = Hydration::InProgress { percent: None };
+        let mut forked = sandbox("bx_2", "bp-app-2", SandboxState::Running);
+        forked.hydration = Hydration::InProgress { percent: Some(40) };
+        let restored = sandbox("bx_3", "bp-app-3", SandboxState::Running);
+        run(&mut pool, &[pending, forked, restored], &[]);
+        let restoring = |name: &str| pool.find(name).unwrap().recovery.restoring;
+        assert!(restoring("bp-app-1"));
+        assert!(restoring("bp-app-2"));
+        assert!(!restoring("bp-app-3"));
     }
 
     #[test]

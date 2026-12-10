@@ -6,9 +6,8 @@
 //!
 //! - The lease is `serve`, and its heartbeat runs from the start, so the
 //!   member stays up for as long as the server does.
-//! - The member is always brought up through the provider (no warm path),
-//!   which also says whether its files are still being restored; the server
-//!   starts only once they are.
+//! - The member is always brought up through the provider (no warm path);
+//!   like every bring-up, that waits until its files are fully restored.
 //! - The server's invocation travels on an SSH connection of its own that
 //!   carries its forwards, so they end with it and its end never touches the
 //!   shared connection other commands use.
@@ -28,17 +27,10 @@ use serde_json::{Value, json};
 use crate::Context;
 use crate::cli::ServeArgs;
 use crate::error::AppError;
-use crate::pool::wait::{self, Deadline};
-use crate::provider::{Hydration, SandboxState};
 use crate::signals::Interrupts;
 use crate::stream::Stream;
 use crate::sync::{CancelProbe, CancelState};
 use crate::transport::forward::{Direction, Forward};
-
-/// How long a server waits for its member's files before starting anyway.
-const HYDRATION_WAIT: Duration = Duration::from_secs(30 * 60);
-/// Overrides [`HYDRATION_WAIT`] (seconds), as for `base build`.
-const HYDRATION_WAIT_ENV: &str = super::base::build::HYDRATION_TIMEOUT_ENV;
 
 pub fn run(ctx: &Context, args: &ServeArgs) -> Result<u8, AppError> {
     let mut forwards = args.forward.clone();
@@ -227,79 +219,6 @@ impl Serve {
             "ready_port": self.ready_port,
             "max_minutes": self.max_minutes,
         })
-    }
-}
-
-/// Wait until the member's files are fully restored before the server
-/// starts: a server reads (and maps) many build files at once, which is
-/// slow and fragile while they still arrive. Returns the exit status of a
-/// SIGINT or SIGTERM that ended the wait.
-pub(crate) fn wait_hydrated(
-    ctx: &Context,
-    stream: &mut Stream,
-    member: &str,
-    id: &str,
-    first: Hydration,
-    interrupts: &Interrupts,
-) -> Result<Option<u8>, AppError> {
-    if first.is_complete() {
-        return Ok(None);
-    }
-    let provider = super::open_provider(ctx)?;
-    let timeout = std::env::var(HYDRATION_WAIT_ENV)
-        .ok()
-        .and_then(|value| value.trim().parse().ok())
-        .map_or(HYDRATION_WAIT, Duration::from_secs);
-    let deadline = Deadline::after(timeout);
-    let started = Instant::now();
-    stream.note(format_args!(
-        "waiting for {member} to finish restoring its files ({}) before starting the server",
-        describe(first)
-    ));
-    loop {
-        if let Some(status) = interrupts.exit_status() {
-            return Ok(Some(status));
-        }
-        if !deadline.tick() {
-            stream.note(format_args!(
-                "{member} is still restoring its files after {}s; starting the server anyway",
-                timeout.as_secs()
-            ));
-            return Ok(None);
-        }
-        let sandbox = wait::retry(Duration::from_secs(60), wait::transient, || {
-            provider.get(id)
-        })?;
-        if let Some(reason) = sandbox.missing_restore_file() {
-            return Err(AppError::new("restore_stalled", reason));
-        }
-        if sandbox.hydration.is_complete() {
-            stream.note(format_args!(
-                "{member} restored its files in {:.0}s",
-                started.elapsed().as_secs_f64()
-            ));
-            return Ok(None);
-        }
-        if sandbox.state != SandboxState::Running {
-            return Err(AppError::new(
-                "not_running",
-                format!(
-                    "{member} ({id}) became {} while the server waited for its files",
-                    sandbox.state
-                ),
-            ));
-        }
-    }
-}
-
-fn describe(hydration: Hydration) -> String {
-    match hydration {
-        Hydration::InProgress {
-            percent: Some(percent),
-        } => format!("{percent}% done"),
-        Hydration::InProgress { percent: None } => "in progress".to_string(),
-        Hydration::Unknown => "not reported yet".to_string(),
-        Hydration::Complete => "complete".to_string(),
     }
 }
 

@@ -15,14 +15,13 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::WorkspaceContext;
-use super::serve::{self, CapProbe, Serve};
+use super::serve::{CapProbe, Serve};
 use crate::Context;
 use crate::cli::RunArgs;
 use crate::error::AppError;
 use crate::pool::lease::{self, Heartbeat, LeaseTimes};
 use crate::pool::{LeaseRequest, warm_member};
 use crate::project::Workspace;
-use crate::provider::Hydration;
 use crate::runner::{RunnerSpec, SshRunner};
 use crate::runs;
 use crate::signals::Interrupts;
@@ -52,7 +51,6 @@ pub(crate) fn run_as(ctx: &Context, args: &RunArgs, serve: Option<Serve>) -> Res
         selected: args.member.as_deref(),
         serve,
         checkout: None,
-        interrupted: None,
         // A named command's line is known once the project is loaded.
         line: command_line(args).unwrap_or_default(),
         named: args
@@ -70,7 +68,7 @@ pub(crate) fn run_as(ctx: &Context, args: &RunArgs, serve: Option<Serve>) -> Res
             stream.error(&error);
             run.record["exit_code"] = Value::Null;
             run.record["error"] = json!(error.code());
-            run.interrupted.unwrap_or_else(|| error.exit_code())
+            error.exit_code()
         }
     };
     run.record["at"] = json!(runs::rfc3339(run.at));
@@ -111,8 +109,6 @@ struct Run<'a> {
     ctx: &'a Context,
     /// Set for a server (`serve`).
     serve: Option<Serve>,
-    /// A SIGINT or SIGTERM ended the run before the command started.
-    interrupted: Option<u8>,
     checkout: Option<super::checkout::Checkout>,
     line: String,
     /// `run <name> [args...]`: the name and its arguments.
@@ -136,8 +132,6 @@ struct Conn {
     warm: bool,
     /// This invocation created or resumed the member.
     started_member: bool,
-    /// How far the member's files are restored, when a provider call said.
-    hydration: Option<Hydration>,
     restore_wait: Duration,
     base_warning: Option<String>,
 }
@@ -224,8 +218,9 @@ impl Run<'_> {
             serve.describe_bindings(stream);
         }
 
-        // A server always asks the provider: it must know whether the
-        // member's files are restored, and it is not on the warm path.
+        // A server always brings its member up through the provider (which,
+        // like every bring-up, waits until its files are restored); it is
+        // not on the warm path.
         let mut conn = if self.serve.is_some() {
             bring_up(ctx, &self.line, self.kind(), self.selected)?
         } else {
@@ -306,7 +301,6 @@ impl Run<'_> {
             self.record["git_identity"] = json!(credentials.has_identity());
             self.record["github_token"] = json!(credentials.github_token.is_some());
             let interrupts = interrupts.insert(Interrupts::install()?);
-            self.prepare_serve(stream, &mut conn, interrupts)?;
             self.drive(
                 stream,
                 &name,
@@ -443,42 +437,6 @@ impl Run<'_> {
             copy_back,
         );
         Ok(exit)
-    }
-
-    /// For a server, before it runs: keep the member up from now on, and
-    /// wait until its files are restored. A SIGINT or SIGTERM during the
-    /// wait ends the run.
-    fn prepare_serve(
-        &mut self,
-        stream: &mut Stream,
-        conn: &mut Conn,
-        interrupts: &Interrupts,
-    ) -> Result<(), AppError> {
-        if self.serve.is_none() {
-            return Ok(());
-        }
-        let id = conn.id();
-        let hydration = conn.hydration.unwrap_or(Hydration::Unknown);
-        let wait_started = Instant::now();
-        let interrupted = serve::wait_hydrated(
-            self.ctx,
-            stream,
-            &conn.member.name,
-            &id,
-            hydration,
-            interrupts,
-        )?;
-        if !hydration.is_complete() {
-            conn.restore_wait += wait_started.elapsed();
-        }
-        if let Some(status) = interrupted {
-            self.interrupted = Some(status);
-            return Err(AppError::new(
-                "interrupted",
-                "cancelled while waiting for the sandbox's files; the server did not start",
-            ));
-        }
-        Ok(())
     }
 
     /// Run the command, retrying once under the 255 rule.
@@ -992,7 +950,6 @@ fn connect(
             recovery: None,
             warm: true,
             started_member: false,
-            hydration: None,
             base_warning: None,
             restore_wait: Duration::ZERO,
         });
@@ -1026,7 +983,6 @@ fn bring_up(
         target: up.target,
         warm: false,
         started_member: up.created || up.resumed,
-        hydration: Some(up.sandbox.hydration),
         base_warning: None,
         restore_wait: up.restore_wait,
     })

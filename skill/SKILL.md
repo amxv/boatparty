@@ -106,7 +106,10 @@ printf '%s\n' "$TOKEN" | boatparty pipe -- sh -c 'cat > ~/.app-token'
   When recreation is requested, preserve sandbox-only files, remove the old
   member with `boatparty rm MEMBER`, then start a new member from the base.
 
-A cold `run` reports restore progress before starting the command. When another
+Every command that starts, resumes or adopts a member (including `shell`,
+`pipe` and `--member`) waits until its files are fully restored, printing
+`restoring: N of M entries` progress, so the first command after a stop can
+take minutes. When another
 client is bringing up the member, its PID and step appear in the wait message.
 A degraded tunnel still allows direct SSH. Snapshot recovery for a stuck
 member can discard remote writes made since that snapshot.

@@ -545,6 +545,9 @@ fn dock_waits_for_hydration_before_stopping() {
         }
     });
     setup.cmd(&boat).arg("start").assert().success();
+    // start waited through the restore; give stop the same sequence.
+    *polls.lock().unwrap() = 0;
+    let before = boat.requests().len();
     let output = setup
         .cmd(&boat)
         .args(["stop", "--wait", "--json"])
@@ -560,7 +563,7 @@ fn dock_waits_for_hydration_before_stopping() {
         .iter()
         .position(|request| request.path.ends_with("/stop"))
         .unwrap();
-    let gets_before_stop = requests[..stop_at]
+    let gets_before_stop = requests[before..stop_at]
         .iter()
         .filter(|request| request.method == "GET")
         .count();
@@ -655,6 +658,10 @@ fn launch_resumes_a_stopped_member_and_pins_the_new_host_key() {
     setup.init();
     let resumed = Arc::new(Mutex::new(false));
     let flag = Arc::clone(&resumed);
+    // GETs after the resume: the files arrive by the third.
+    let polls = Arc::new(Mutex::new(0));
+    let early = Arc::new(Mutex::new(false));
+    let (poll_count, early_key) = (Arc::clone(&polls), Arc::clone(&early));
     let boat = FakeBoat::start(move |request| {
         let is_resumed = *flag.lock().unwrap();
         match (request.method.as_str(), request.path.as_str()) {
@@ -668,12 +675,21 @@ fn launch_resumes_a_stopped_member_and_pins_the_new_host_key() {
                     .to_string(),
                 )
             }
-            ("POST", path) if path.ends_with("/sshkey") => ssh_key(if is_resumed {
-                "ssh-ed25519 AAAAhostkeytwo"
-            } else {
-                "ssh-ed25519 AAAAhostkeyone"
-            }),
-            ("GET", _) if is_resumed => info("ready", Some(false)),
+            ("POST", path) if path.ends_with("/sshkey") => {
+                if *poll_count.lock().unwrap() < 3 {
+                    *early_key.lock().unwrap() = true;
+                }
+                ssh_key(if is_resumed {
+                    "ssh-ed25519 AAAAhostkeytwo"
+                } else {
+                    "ssh-ed25519 AAAAhostkeyone"
+                })
+            }
+            ("GET", _) if is_resumed => {
+                let mut n = poll_count.lock().unwrap();
+                *n += 1;
+                info("ready", Some(*n >= 3))
+            }
             ("GET", _) => info("archived", Some(true)),
             _ => info("ready", Some(true)),
         }
@@ -710,6 +726,17 @@ fn launch_resumes_a_stopped_member_and_pins_the_new_host_key() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+    // start, too, waits for the restore and shows its progress.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("bp-app-1 restoring:"), "{stderr}");
+    assert!(
+        stderr.contains("bp-app-1 restored its files in"),
+        "{stderr}"
+    );
+    assert!(
+        !*early.lock().unwrap(),
+        "SSH authorized before the restore: {stderr}"
+    );
     let document = parse_json(&output.stdout);
     assert_eq!(document["member"]["resumed"], true);
     assert_eq!(document["member"]["reclaimed"], false);

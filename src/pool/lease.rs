@@ -40,12 +40,17 @@ const STALL_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// Overrides [`STALL_LIMIT`] (seconds), for tests and tuning.
 pub const STALL_LIMIT_ENV: &str = "BOATPARTY_RESTORE_STALL_SECONDS";
 
-/// Watches one member's restore across the idle helper's looks and says
-/// when it has been stuck for too long. Pure: the caller passes the time.
+/// Restore progress as the provider reports it: entries done of total, and
+/// a percentage. Both `None` when it reports none.
+type Progress = (Option<(u64, u64)>, Option<u8>);
+
+/// Watches one member's restore across looks (the idle helper's, or a
+/// bring-up's while it waits) and says when it has been stuck for too long.
+/// Pure: the caller passes the time.
 #[derive(Debug, Clone, Default)]
 pub struct StallWatch {
     /// When the current stall began, and the progress seen then.
-    since: Option<(Instant, Option<u8>)>,
+    since: Option<(Instant, Progress)>,
 }
 
 impl StallWatch {
@@ -65,20 +70,19 @@ impl StallWatch {
             _ => None,
         };
         let restoring = !sandbox.hydration.is_complete();
+        let progress: Progress = (sandbox.restore_entries, percent);
         // No progress since the stall began counts as stalled too, when the
         // provider reports progress at all.
         let flat = restoring
-            && percent.is_some()
-            && self
-                .since
-                .is_some_and(|(_, seen)| seen.is_some() && seen == percent);
+            && progress != (None, None)
+            && self.since.is_some_and(|(_, seen)| seen == progress);
         let stalled = sandbox.restore_stalled || flat;
         if !stalled {
             // Progress (or nothing to judge): start over from here.
-            self.since = restoring.then_some((now, percent));
+            self.since = restoring.then_some((now, progress));
             return None;
         }
-        let (began, _) = *self.since.get_or_insert((now, percent));
+        let (began, _) = *self.since.get_or_insert((now, progress));
         if now.saturating_duration_since(began) < limit {
             return None;
         }
@@ -547,6 +551,30 @@ mod tests {
         let mut healthy = degraded.clone();
         healthy.degraded_since = None;
         assert_eq!(watch.look(&healthy, at(42), limit), None);
+    }
+
+    #[test]
+    fn restored_entries_count_as_progress_while_the_percentage_is_flat() {
+        let limit = Duration::from_secs(600);
+        let t0 = Instant::now();
+        let at = |minutes: u64| t0 + Duration::from_secs(minutes * 60);
+        let entries = |done: u64| {
+            let mut sandbox = restoring(Some(0), false);
+            sandbox.restore_entries = Some((done, 108_650));
+            sandbox
+        };
+        let mut watch = StallWatch::default();
+        for (minute, done) in [(0, 100), (8, 600), (16, 1100), (24, 1600)] {
+            assert_eq!(watch.look(&entries(done), at(minute), limit), None);
+        }
+        assert_eq!(watch.look(&entries(1600), at(33), limit), None);
+        assert!(watch.look(&entries(1600), at(34), limit).is_some());
+        // Entries alone, with no percentage, are progress too.
+        let mut only = entries(5);
+        only.hydration = crate::provider::Hydration::InProgress { percent: None };
+        let mut watch = StallWatch::default();
+        assert_eq!(watch.look(&only, at(0), limit), None);
+        assert!(watch.look(&only, at(10), limit).is_some());
     }
 
     #[test]
