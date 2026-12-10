@@ -12,6 +12,8 @@ Every boatparty release, newest first, with what changed for users and anything 
 
 ## Unreleased
 
+- A command that starts close to its sandbox's auto-stop no longer runs into boat's idle stop. boatparty records every auto-stop deadline it sets; within 90 seconds of it (or half the idle length, when shorter), or past it, a command first moves the deadline and checks that the sandbox still runs, resuming it if boat already stopped it. Every other command keeps the warm path, with no call to boat before it starts.
+- `runs.jsonl`, `run --json` and `start --json` record how each start went: `resumed`, `reclaimed` (the resume took back the machine boat kept after the stop), `stopped_seconds` and `restore_entries`. `log` marks kept-machine and new-machine starts and ends with a summary of the last 7 days' starts, also in `log --json` as `starts`.
 - Every command now waits until a resumed or adopted sandbox has fully restored its files before it starts work, and prints the same `restoring: N of M entries` progress as `pool warm`, then `restored its files in Ns`. Before, only `run` and `pool warm` waited: `shell`, `pipe`, `sync`, `fetch`, `forward`, `expose`, `desktop`, `service`, `start` and base builds ran on a half-restored disk, and `serve` started anyway after 30 minutes. A restore for which boat reports no progress is no longer declared stuck after 10 minutes; the 30-minute limit still applies.
 
 ## 0.7.5 - 2026-12-01

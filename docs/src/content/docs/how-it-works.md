@@ -54,6 +54,8 @@ It then takes a **lease** on a member of the project's pool. A lease is a record
 
 If the member is already running and boatparty has a live SSH connection to it, this step is skipped entirely: **nothing talks to boat's API before your command starts.** This is the warm path, and it is why a warm command often finishes in about a second.
 
+The one exception is a command that starts close to the member's auto-stop. Boat stops a sandbox at its deadline whatever SSH is doing, and an SSH connection can keep answering for a while after the stop. So boatparty records every auto-stop deadline it sets, and a command that starts within 90 seconds of it (or half the idle length, when that is shorter), or after it, first moves the deadline and checks that the sandbox still runs, resuming it if boat already stopped it. That costs about half a second, and only for commands that start near the deadline; another command still running on the member keeps its deadline moving, so commands beside it stay warm.
+
 Otherwise boatparty creates the sandbox (for a new member) or resumes it (for a stopped one), waits for it to run, authorizes boatparty's own SSH key, and pins the sandbox's host key so later connections are verified. You will see a line like `boatparty: creating bp-app-1 (default machine)` or `boatparty: resuming bp-app-1`.
 
 A resumed sandbox sometimes lands on a new physical machine. Its disk then arrives lazily in the background (boat calls this *hydration*), and every boatparty command waits until the restore is complete before syncing or running anything, printing progress once a minute. [Reliability and recovery](/docs/reliability) covers what happens when a restore is slow or stuck.
@@ -103,14 +105,14 @@ stateDiagram-v2
 
 - **Running.** The sandbox is up and costs machine time. Every command pushes its auto-stop deadline forward while it runs.
 - **Stopped.** The sandbox's disk is kept and it costs nothing to keep. Processes are gone, but every file in your checkout, installed dependency and build output is still there.
-- **Resuming.** If boat can give the sandbox back its previous machine, the resume is immediate and does not count as a start. If the machine was reused, boat resumes it on a new one, counts a start, and restores the disk in the background.
+- **Resuming.** If boat can give the sandbox back its previous machine (it usually keeps it for about 10 minutes after the stop), the resume is immediate and does not count as a start. If the machine was reused, boat resumes it on a new one, counts a start, and restores the disk in the background.
 
 Some locations do not survive a move to a new machine, notably `~/.cache`, `/tmp` and `/var/tmp`. The built-in presets keep caches elsewhere (for example under `/home/user/.boatparty/cache/`) for exactly this reason.
 
 ## Why it is designed this way
 
 - **Warm by default.** Each workspace keeps its own sandbox with its dependencies and build outputs, so most commands are incremental. A fresh sandbox per command would pay for installs and full rebuilds every time.
-- **Nothing on the critical path.** The warm path is local state, one SSH connection and one round trip. Updating boat's auto-stop deadline takes about as long as a whole warm command, so boatparty does it in the background.
+- **Nothing on the critical path.** The warm path is local state, one SSH connection and one round trip. Updating boat's auto-stop deadline takes about as long as a whole warm command, so boatparty does it in the background, except near the deadline itself, where starting a command without it would race boat's idle stop.
 - **Content, not timestamps.** Only files whose content changed are rewritten, so build tools see stable modification times and do not rebuild unchanged code.
 - **Starts are precious.** Boat limits how many sandboxes you can start per minute, hour and day. Idle sandboxes stop rather than being deleted, and boatparty routes every start through one ledger. See [Starts, limits and costs](/docs/limits).
 - **The exit code is sacred.** The command's own status always comes back. boatparty's own failures use 125, a code ordinary commands rarely use.

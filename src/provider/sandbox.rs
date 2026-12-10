@@ -99,6 +99,9 @@ pub struct Sandbox {
     pub health_reason: Option<String>,
     pub last_reboot: Option<serde_json::Value>,
     pub snapshot_seconds: Option<u64>,
+    /// When the sandbox's last stop completed (seconds since the epoch),
+    /// while it is stopped.
+    pub stopped_at_seconds: Option<u64>,
     pub restore_entries: Option<(u64, u64)>,
 }
 
@@ -150,6 +153,7 @@ impl Sandbox {
             health_reason: None,
             last_reboot: None,
             snapshot_seconds: None,
+            stopped_at_seconds: None,
             restore_entries: None,
         }
     }

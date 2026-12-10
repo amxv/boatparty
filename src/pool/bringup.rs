@@ -47,6 +47,12 @@ pub struct Up {
     pub resumed: bool,
     /// The resume took back the machine kept after the stop.
     pub reclaimed: bool,
+    /// How long the member had been stopped before this resume, when the
+    /// provider said when its stop completed.
+    pub stopped_seconds: Option<u64>,
+    /// How many entries this start had to restore: 0 for a reclaim, the
+    /// provider's count otherwise, when it reported one.
+    pub restore_entries: Option<u64>,
     /// The key was authorized and the host key pinned again.
     pub reconnected: bool,
     pub restore_wait: Duration,
@@ -218,6 +224,12 @@ pub(super) fn run(
     let mut resumed = false;
     let mut reclaimed = false;
     let mut recreated = false;
+    let mut stopped_seconds = None;
+    // Close to (or past) its auto-stop, a running member gets its deadline
+    // moved and is looked at again before anything starts on it: it may be
+    // stopping already.
+    let mut confirm = member.id.is_some() && super::deadline::must_confirm(&member);
+    let mut confirmed = false;
     let mut deadline = Deadline::after(START_TIMEOUT);
     let sandbox = 'outer: loop {
         let mut sandbox = match member.id.clone() {
@@ -250,6 +262,26 @@ pub(super) fn run(
         step(pool, &member, "waiting for running sandbox", START_TIMEOUT)?;
         loop {
             match sandbox.state {
+                SandboxState::Running if confirm && !created && !resumed => {
+                    confirm = false;
+                    confirmed = true;
+                    if let Err(error) =
+                        wait::retry(Duration::from_secs(20), wait::transient, || {
+                            super::deadline::set_ttl(
+                                pool.provider,
+                                &pool.store,
+                                &id,
+                                options.ttl_seconds,
+                            )
+                        })
+                    {
+                        pool.out.note(format_args!(
+                            "warning: could not push the auto-stop of {} forward: {error}",
+                            member.name
+                        ));
+                    }
+                    sandbox = get(pool.provider, &id)?;
+                }
                 SandboxState::Running => break 'outer sandbox,
                 SandboxState::Gone => {
                     if recreated || created {
@@ -307,6 +339,7 @@ pub(super) fn run(
                         )
                         .with_hint(format!("delete it with `boatparty rm {}`", member.name)));
                     }
+                    stopped_seconds = stopped_for(&sandbox, system::now_ms());
                     pool.out
                         .note(format_args!("resuming {} ({id})", member.name));
                     step(
@@ -362,10 +395,10 @@ pub(super) fn run(
     };
 
     let started = created || resumed;
-    if !started && options.extend_running {
+    if !started && options.extend_running && !confirmed {
         // Best effort: a failed extension leaves the old deadline in place.
         if let Err(error) = wait::retry(Duration::from_secs(20), wait::transient, || {
-            pool.provider.set_ttl(&sandbox.id, options.ttl_seconds)
+            super::deadline::set_ttl(pool.provider, &pool.store, &sandbox.id, options.ttl_seconds)
         }) {
             pool.out.note(format_args!(
                 "warning: could not push the auto-stop of {} forward: {error}",
@@ -377,8 +410,9 @@ pub(super) fn run(
     // the command: work on boat's lazy restore layer is slow and some of it
     // fails outright. Every bring-up (and so every resume, adoption and
     // recovery) waits here and reports progress, as `pool warm` does.
-    let (sandbox, restore_wait) =
-        recovery::wait_restore(pool, &member, sandbox, options.ttl_seconds)?;
+    let restore = recovery::wait_restore(pool, &member, sandbox, options.ttl_seconds)?;
+    let (sandbox, restore_wait) = (restore.sandbox, restore.waited);
+    let restore_entries = if reclaimed { Some(0) } else { restore.entries };
     if sandbox.degraded_since.is_some() {
         pool.out.note(format_args!(
             "{}: {}. Using direct SSH",
@@ -452,9 +486,23 @@ pub(super) fn run(
         created,
         resumed,
         reclaimed,
+        stopped_seconds: stopped_seconds.filter(|_| resumed),
+        restore_entries: restore_entries.filter(|_| started),
         reconnected,
         restore_wait,
     })
+}
+
+/// How long a stopped sandbox has been stopped at `now_ms`, from when the
+/// provider says its stop completed. Zero while it is still stopping.
+fn stopped_for(sandbox: &Sandbox, now_ms: u64) -> Option<u64> {
+    match sandbox.state {
+        SandboxState::Stopping => Some(0),
+        SandboxState::Stopped => sandbox
+            .stopped_at_seconds
+            .map(|at| (now_ms / 1000).saturating_sub(at)),
+        _ => None,
+    }
 }
 
 pub(super) fn get(provider: &dyn Provider, id: &str) -> Result<Sandbox, AppError> {

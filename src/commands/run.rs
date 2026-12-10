@@ -132,6 +132,8 @@ struct Conn {
     warm: bool,
     /// This invocation created or resumed the member.
     started_member: bool,
+    /// What this invocation's start was, when it started the member.
+    start: Option<Start>,
     restore_wait: Duration,
     base_warning: Option<String>,
 }
@@ -143,6 +145,7 @@ impl Conn {
         next.waited += self.waited;
         next.recovery = next.recovery.or(self.recovery);
         next.started_member |= self.started_member;
+        next.start = next.start.or(self.start);
         *self = next;
     }
 
@@ -333,6 +336,11 @@ impl Run<'_> {
         self.record["restore_wait_seconds"] = json!(round(conn.restore_wait.as_secs_f64()));
         self.record["warm"] = json!(conn.warm);
         self.record["started_member"] = json!(conn.started_member);
+        let start = conn.start.unwrap_or_default();
+        self.record["resumed"] = json!(start.resumed);
+        self.record["reclaimed"] = json!(start.reclaimed);
+        self.record["stopped_seconds"] = json!(start.stopped_seconds);
+        self.record["restore_entries"] = json!(start.restore_entries);
 
         let cancelled = interrupts.as_ref().and_then(Interrupts::exit_status);
         let (status, copy_back) = match &ran {
@@ -744,6 +752,10 @@ impl Run<'_> {
                 "base_warning": conn.base_warning,
                 "restore_wait_seconds": self.record["restore_wait_seconds"],
                 "started_member": conn.started_member,
+                "resumed": self.record["resumed"],
+                "reclaimed": self.record["reclaimed"],
+                "stopped_seconds": self.record["stopped_seconds"],
+                "restore_entries": self.record["restore_entries"],
                 "retried": ran.retried,
                 "pack_bytes": ran.outcome.pack_bytes,
                 "pack_route": ran.outcome.pack_route.as_str(),
@@ -811,8 +823,19 @@ impl Run<'_> {
         if let Some(free) = resources["disk_free_bytes"].as_f64() {
             notes.push(format!("disk {:.1} GB free", free / 1e9));
         }
-        if conn.started_member {
-            notes.push("started the sandbox".to_string());
+        match conn.start {
+            Some(start) if start.reclaimed => {
+                notes.push("resumed the sandbox on its kept machine".to_string());
+            }
+            Some(start) if start.resumed => notes.push(format!(
+                "resumed the sandbox on a new machine{}",
+                start
+                    .restore_entries
+                    .map(|n| format!(" ({n} entries restored)"))
+                    .unwrap_or_default()
+            )),
+            Some(_) => notes.push("started the sandbox".to_string()),
+            None => {}
         }
         if ran.retried {
             notes.push("ran again after a lost connection".to_string());
@@ -950,6 +973,7 @@ fn connect(
             recovery: None,
             warm: true,
             started_member: false,
+            start: None,
             base_warning: None,
             restore_wait: Duration::ZERO,
         });
@@ -983,9 +1007,25 @@ fn bring_up(
         target: up.target,
         warm: false,
         started_member: up.created || up.resumed,
+        start: (up.created || up.resumed).then_some(Start {
+            resumed: up.resumed,
+            reclaimed: up.reclaimed,
+            stopped_seconds: up.stopped_seconds,
+            restore_entries: up.restore_entries,
+        }),
         base_warning: None,
         restore_wait: up.restore_wait,
     })
+}
+
+/// How this invocation started its member, for `runs.jsonl`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Start {
+    resumed: bool,
+    /// The resume took back the machine boat kept after the stop.
+    reclaimed: bool,
+    stopped_seconds: Option<u64>,
+    restore_entries: Option<u64>,
 }
 
 fn lost(status: Option<i32>, member: &str) -> AppError {

@@ -289,6 +289,7 @@ mod tests {
             health_reason: None,
             last_reboot: None,
             snapshot_seconds: None,
+            stopped_at_seconds: None,
             restore_entries: None,
             error: None,
         }

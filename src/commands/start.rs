@@ -45,6 +45,8 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
         member["created"] = json!(up.created);
         member["resumed"] = json!(up.resumed);
         member["reclaimed"] = json!(up.reclaimed);
+        member["stopped_seconds"] = json!(up.stopped_seconds);
+        member["restore_entries"] = json!(up.restore_entries);
         member["reconnected"] = json!(up.reconnected);
         ctx.out.document(&json!({
             "ok": true,

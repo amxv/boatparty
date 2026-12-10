@@ -322,6 +322,7 @@ impl Heartbeat {
         let id = member_id.to_string();
         Self::start(first, interval, move || {
             let mut provider: Option<Box<dyn Provider>> = None;
+            let store = Store::new(&paths);
             let mut warned = false;
             move || {
                 if provider.is_none() {
@@ -330,7 +331,7 @@ impl Heartbeat {
                 let Some(provider) = provider.as_deref() else {
                     return false;
                 };
-                if let Err(error) = provider.set_ttl(&id, ttl) {
+                if let Err(error) = super::deadline::set_ttl(provider, &store, &id, ttl) {
                     if !warned {
                         warned = true;
                         eprintln!(
@@ -404,7 +405,7 @@ pub fn idle_helper(paths: &Paths, project: &str, member_id: &str) -> Result<(), 
     let provider = open_provider(paths)?;
     let set_ttl = |seconds: u64| {
         wait::retry(Duration::from_secs(60), wait::transient, || {
-            provider.set_ttl(member_id, seconds)
+            super::deadline::set_ttl(provider.as_ref(), &store, member_id, seconds)
         })
     };
     // Multiple commands may finish while a service monitor is asleep.
@@ -465,6 +466,8 @@ pub fn idle_helper(paths: &Paths, project: &str, member_id: &str) -> Result<(), 
         }
         if healthy || broken.is_some() || Instant::now() >= deadline {
             let now = system::now_ms();
+            // The idle deadline may be sooner than the one it replaces.
+            super::deadline::lower(&store, member_id, times.idle_seconds)?;
             set_ttl(times.idle_seconds)?;
             store.update(|state| {
                 if let Some(member) = state

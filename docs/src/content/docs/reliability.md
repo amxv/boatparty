@@ -65,7 +65,7 @@ boatparty: bp-app-1 restored its files in 95s
 
 While a sandbox is restoring:
 
-- Commands wait before syncing or running anything; `stop` waits before stopping. A command on a sandbox whose files are complete and whose SSH connection is live makes no provider call and never waits.
+- Commands wait before syncing or running anything; `stop` waits before stopping. A command on a sandbox whose files are complete and whose SSH connection is live makes no provider call and never waits, unless it starts close to the sandbox's auto-stop (see [How it works](/docs/how-it-works)).
 - boatparty never lets the sandbox stop for idleness, and pushes its idle deadline past the restore, so the next command does not have to start over.
 - A restore that reports progress but makes none for 10 minutes, or takes longer than 30 minutes overall, is treated as **stalled** and triggers recovery (below). When boat reports no progress at all (as for a freshly forked sandbox), only the 30-minute limit applies.
 

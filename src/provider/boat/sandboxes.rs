@@ -77,6 +77,8 @@ pub struct SandboxBody {
     #[serde(default)]
     snapshot_completed_at: Option<String>,
     #[serde(default)]
+    stopped_at: Option<String>,
+    #[serde(default)]
     degraded_since: Option<String>,
     #[serde(default)]
     cost: Option<CostBody>,
@@ -138,6 +140,11 @@ impl SandboxBody {
             last_reboot: self.last_reboot,
             snapshot_seconds: self
                 .snapshot_completed_at
+                .as_deref()
+                .and_then(crate::runs::parse_rfc3339)
+                .map(|ms| ms / 1000),
+            stopped_at_seconds: self
+                .stopped_at
                 .as_deref()
                 .and_then(crate::runs::parse_rfc3339)
                 .map(|ms| ms / 1000),
@@ -596,10 +603,15 @@ mod tests {
             "id": "bx_23456789", "name": "bp-app-1", "state": "archived",
             "labels": {"boatparty.project": "app", "boatparty.role": "pool"},
             "type": "default", "archiveAfter": null,
-            "dataExpiredAt": "2026-12-01T00:00:00Z", "hydrated": true
+            "dataExpiredAt": "2026-12-01T00:00:00Z", "hydrated": true,
+            "stoppedAt": "2026-12-10T20:03:55.222Z"
         }))
         .unwrap();
         assert_eq!(sandbox.state, SandboxState::Stopped);
+        assert_eq!(
+            sandbox.stopped_at_seconds,
+            crate::runs::parse_rfc3339("2026-12-10T20:03:55Z").map(|ms| ms / 1000)
+        );
         assert_eq!(sandbox.size, Some(MachineSize::Default));
         assert_eq!(sandbox.labels["boatparty.role"], "pool");
         assert_eq!(

@@ -49,7 +49,7 @@ The checks use the boatparty binary in `$BOATPARTY`, else `boatparty` on `PATH`.
 - Every command accepts `--json`. A change to a JSON shape changes `docs/json.md` in the same commit; `tests/json.rs` fails otherwise. Error codes are listed there too.
 - The tool's own messages go to stderr prefixed `boatparty: `; stdout belongs to the result or the remote command.
 - Secrets (the API key, GitHub tokens, signed URLs, `expose` URLs, `pipe` input) never reach argv, logs, `state.json` or `runs.jsonl`.
-- The warm path of `run`, `shell` and `pipe` makes no provider call before the command starts. Provider TTL changes happen in the background or in the detached idle helper.
+- The warm path of `run`, `shell` and `pipe` makes no provider call before the command starts. Provider TTL changes happen in the background or in the detached idle helper. The one exception (`src/pool/deadline.rs`): a command within 90 s (or half the TTL, when shorter) of the auto-stop deadline boatparty last recorded, past it, or with none recorded, while no other live lease holds the member, goes through the bring-up, which moves the deadline and confirms the member runs (resuming it when boat has stopped it). Every TTL push goes through `deadline::set_ttl` so the record stays no later than boat's deadline.
 - The runner stays stack-neutral and bash 3.2 compatible: anything specific to a language belongs in a preset, and the runner reads it from the spec. Keep its contract (modes, frames, exit 96 and 97) in sync with the comments at the top of `src/runner/script/core.sh`.
 - Pure decisions (acquisition, admission, staleness) stay pure functions with table tests; side effects sit around them.
 - New code files stay at or below 1,000 lines. `Cargo.lock` stays committed.

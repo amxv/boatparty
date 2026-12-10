@@ -227,13 +227,19 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
 
 ### log
 
-`boatparty log [-n N]`: the last N records of `runs.jsonl`, oldest first, as stored (see [runs.jsonl](#runsjsonl)).
+`boatparty log [-n N]`: the last N records of `runs.jsonl`, oldest first, as stored (see [runs.jsonl](#runsjsonl)). `starts` sums up, over every record of the last `days` days, the runs that started their member: `kept_machine` (resumed onto the machine boat kept after the stop), `new_machine` (resumed onto a new machine) and `created`, each with its `count` and the median `prep_seconds` of those runs (`null` when there are none). Records written before `resumed` was recorded are not counted.
 
 <!-- shape: log -->
 ```json
 {
   "ok": true,
-  "runs": [ { "*": "one runs.jsonl record" } ]
+  "runs": [ { "*": "one runs.jsonl record" } ],
+  "starts": {
+    "days": 7,
+    "kept_machine": { "count": 12, "median_prep_seconds": 11.2 },
+    "new_machine": { "count": 2, "median_prep_seconds": 177.4 },
+    "created": { "count": 0, "median_prep_seconds": null }
+  }
 }
 ```
 
@@ -402,7 +408,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
 
 ### start
 
-`member` is a `status` member plus how this call brought it up.
+`member` is a `status` member plus how this call brought it up: `created`, `resumed`, `reclaimed` (the resume took back the machine boat kept after the stop), `stopped_seconds` and `restore_entries` as in [run](#run), and `reconnected` (the key was authorized and the host key pinned again).
 
 <!-- shape: start -->
 ```json
@@ -433,6 +439,8 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
     "created": false,
     "resumed": true,
     "reclaimed": false,
+    "stopped_seconds": 412,
+    "restore_entries": 22533,
     "reconnected": true
   }
 }
@@ -472,7 +480,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
 
 The `resources` object reports sampled sandbox memory use, OOM kills since the last same-boot observation, and checkout filesystem space in bytes. Unavailable values are null. Status members include a nullable `disk_warning` from the last observation.
 
-Frames, then this result. `queued_seconds` measures time waiting for a start budget and `waited_seconds` measures time waiting for another process to bring up this member. `recovery` names the recovery action or is null. `cpu_steal_percent` is the percentage of total CPU ticks spent in steal across the command, or null when no interval was measurable. At 15% or more boatparty reports host contention on stderr. `exit_code` is the process's exit status; `command_exit_code` is the remote command's (`null` when it never reported one, for example after a cancel). `prep_seconds` runs from the start until the command started. `warm` means no provider call was needed; `started_member` that this run created or resumed the sandbox; `retried` means the client repeated the sync after SSH failed before launch. `reattached` means the client recovered the original command's output and result after a disconnect. `failed_step` names a setup or ensure step that failed (`ensure.deps`), in which case the command did not run. `git_identity` and `github_token` say which credentials the command got. `copy_back.status` is `none`, `applied`, `conflict` (the patch is kept at `patch`), `off` (`[sync] copy_back = false`) or `failed` (with `error`); `applied` and `conflict` add `route`, how the changes came back: `ssh`, or `signed_url` for a patch above the signed-transfer threshold (512 KiB).
+Frames, then this result. `queued_seconds` measures time waiting for a start budget and `waited_seconds` measures time waiting for another process to bring up this member. `recovery` names the recovery action or is null. `cpu_steal_percent` is the percentage of total CPU ticks spent in steal across the command, or null when no interval was measurable. At 15% or more boatparty reports host contention on stderr. `exit_code` is the process's exit status; `command_exit_code` is the remote command's (`null` when it never reported one, for example after a cancel). `prep_seconds` runs from the start until the command started. `warm` means no provider call was needed (a member within 90 seconds of the auto-stop deadline boatparty last set, or past it, is confirmed through the provider first, so it is not warm); `started_member` that this run created or resumed the sandbox; `resumed` that it resumed a stopped one and `reclaimed` that the resume took back the machine boat kept after the stop (no restore, no start counted); `stopped_seconds` how long the member had been stopped before this resume (from boat's `stoppedAt`; `null` when it did not resume or boat did not say); `restore_entries` how many entries the start had to restore (`0` for a reclaim; `null` when nothing started or boat reported no count); `retried` means the client repeated the sync after SSH failed before launch. `reattached` means the client recovered the original command's output and result after a disconnect. `failed_step` names a setup or ensure step that failed (`ensure.deps`), in which case the command did not run. `git_identity` and `github_token` say which credentials the command got. `copy_back.status` is `none`, `applied`, `conflict` (the patch is kept at `patch`), `off` (`[sync] copy_back = false`) or `failed` (with `error`); `applied` and `conflict` add `route`, how the changes came back: `ssh`, or `signed_url` for a patch above the signed-transfer threshold (512 KiB).
 
 `restore_wait_seconds` measures time spent waiting for files to finish restoring before this command. It is zero on the warm path.
 
@@ -500,6 +508,10 @@ Frames, then this result. `queued_seconds` measures time waiting for a start bud
   "warm": true,
   "base_warning": null,
   "started_member": false,
+  "resumed": false,
+  "reclaimed": false,
+  "stopped_seconds": null,
+  "restore_entries": null,
   "retried": false,
   "reattached": false,
   "pack_bytes": 1210,
@@ -548,6 +560,10 @@ Frames, then the `run` result with `kind` `serve` and the server's settings. The
   "warm": false,
   "base_warning": null,
   "started_member": false,
+  "resumed": false,
+  "reclaimed": false,
+  "stopped_seconds": null,
+  "restore_entries": null,
   "retried": false,
   "pack_bytes": 0,
   "pack_route": "none",
@@ -1021,7 +1037,7 @@ When the checkout differs from the locally resolved base ref, `staleness.compari
 
 ## runs.jsonl
 
-`~/.local/state/boatparty/runs.jsonl` holds one JSON object per finished `run`, `serve` and `pipe`, appended; `log` returns them. It never holds credentials or `pipe` input. Common fields: `at` (RFC 3339), `kind` (`run`, `serve` or `pipe`), `command`, `project`, `workspace`, `member`, `sandbox`, `exit_code` (`null` when the command reported none), `error` (an error code, when boatparty failed), `cancelled`, `seconds`, `git_identity`, `github_token`. `run` and `serve` records add `name` (the `[commands]` name, if one was used), `warm`, `started_member`, `retried`, `prep_seconds`, `queued_seconds`, `waited_seconds`, `recovery`, `cpu_steal_percent`, `pack_bytes`, `pack_route`, `seed_route`, `seed_fallback`, `copy_back` (the status word) and `failed_step`; `run` records add `reattached`; `serve` records add `capped` and `ready_seconds`; `pipe` records add `input_bytes`.
+`~/.local/state/boatparty/runs.jsonl` holds one JSON object per finished `run`, `serve` and `pipe`, appended; `log` returns them. It never holds credentials or `pipe` input. Common fields: `at` (RFC 3339), `kind` (`run`, `serve` or `pipe`), `command`, `project`, `workspace`, `member`, `sandbox`, `exit_code` (`null` when the command reported none), `error` (an error code, when boatparty failed), `cancelled`, `seconds`, `git_identity`, `github_token`. `run` and `serve` records add `name` (the `[commands]` name, if one was used), `warm`, `started_member`, `resumed`, `reclaimed`, `stopped_seconds`, `restore_entries`, `retried`, `prep_seconds`, `queued_seconds`, `waited_seconds`, `recovery`, `cpu_steal_percent`, `pack_bytes`, `pack_route`, `seed_route`, `seed_fallback`, `copy_back` (the status word) and `failed_step`; `run` records add `reattached`; `serve` records add `capped` and `ready_seconds`; `pipe` records add `input_bytes`.
 
 ## Error codes
 

@@ -97,8 +97,10 @@ The result of `run` tells you everything about the run, for example:
 | `exit_code` | The process's exit status (what `boatparty` itself exits with) |
 | `command_exit_code` | The remote command's own status, or `null` if it never reported one (for example after a cancel) |
 | `cancelled` | Whether it was cancelled by a signal |
-| `warm` | `true` when no provider call was needed before the command |
+| `warm` | `true` when no provider call was needed before the command (a command near the sandbox's auto-stop is confirmed with boat first) |
 | `started_member` | Whether this run created or resumed the sandbox |
+| `resumed`, `reclaimed` | Whether it resumed a stopped sandbox, and whether that resume took back the machine boat kept after the stop |
+| `stopped_seconds`, `restore_entries` | How long the sandbox had been stopped, and how many entries the start had to restore (`0` for a kept machine) |
 | `prep_seconds`, `seconds` | Time until the command started, and in total |
 | `queued_seconds`, `waited_seconds`, `restore_wait_seconds` | Time waiting for a start, for another process bringing the sandbox up, and for a file restore |
 | `cpu_steal_percent` | The host's CPU steal during the command |

@@ -9,6 +9,7 @@
 
 pub mod acquire;
 mod bringup;
+pub mod deadline;
 mod dedicated;
 pub mod health;
 pub mod lease;
@@ -77,6 +78,8 @@ pub fn remote_checkout(project: &str) -> String {
 
 /// Take a lease through a live SSH connection. Check reachability outside
 /// the state lock, then revalidate the member and its owner under the lock.
+/// A member close to (or past) its recorded auto-stop deadline is not
+/// warm: see [`deadline`].
 pub fn warm_member(
     paths: &Paths,
     project: &str,
@@ -97,6 +100,10 @@ pub fn warm_member(
     };
     if member.broken.is_some() || member.bring_up_claimed_by_other() || member.recovery.restoring {
         // The bring-up path replaces it.
+        return Ok(None);
+    }
+    if deadline::must_confirm(member) {
+        // The bring-up moves the deadline and confirms it still runs.
         return Ok(None);
     }
     let target = SshTarget::for_sandbox(paths, id);

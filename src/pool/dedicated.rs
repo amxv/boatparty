@@ -266,7 +266,11 @@ pub fn warm_gate(pool: &Pool<'_>) -> Result<Option<(Member, SshTarget)>, AppErro
         return Ok(None);
     };
     let target = SshTarget::for_sandbox(pool.paths, id);
-    if member.broken.is_some() || member.recovery.restoring || !target.reachable() {
+    if member.broken.is_some()
+        || member.recovery.restoring
+        || super::deadline::must_confirm(member)
+        || !target.reachable()
+    {
         return Ok(None);
     }
     pool.store.update(|state| {

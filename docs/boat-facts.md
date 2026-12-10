@@ -655,3 +655,36 @@ Measured on default-size no-env scratch sandboxes, deleted afterwards. A source 
 **Conclusion:** a fork of a stopped snapshot reports `state: idle` (running) about 10 s after the fork with `hydrated: false`. While it hydrates, `hydration` is sometimes `null` (no progress at all) and sometimes carries `entriesDone`/`entriesTotal`. On 0.7.5 every bring-up without a `run` lease (`shell`, `pipe`, `sync`, `fetch`, `forward`, `expose`, `desktop`, `service`, `start`, base builds) skipped the restore wait, so the command ran on the lazy FUSE layer. Now every bring-up waits and reports progress. A restore that reports no progress is judged only by the 30-minute limit, not the 10-minute no-progress limit.
 
 Two attempts to resume onto a new machine both reclaimed the kept machine instead (`status: running`, `hydratedAt` unchanged, `$HOME` on `ext4`). The first was `boatparty stop --wait` followed about 6 s later by `shell --member`, whose resume sends only `ttlSeconds`. The second was `boat resume --type default` about 2 minutes after a stop; the CLI showed the stopped state as `stopped`, never `archived`. That differs from section 5, where `{"type":"default"}` landed on a new machine on 2026-11-15. A new-machine resume could not be forced on a default-size sandbox here; the fake-boat tests cover that path.
+
+## The idle stop and the kept machine (2026-12-11)
+
+Measured by boatparty on one default-size no-env scratch sandbox (`bx_c2r62w39`, deleted afterwards), created with `ttlSeconds: 90` and left alone:
+
+| Event | UTC |
+| --- | --- |
+| `archiveAfter` (the deadline) | 20:03:47.323 |
+| `lastSnapshotAttemptAt` | 20:03:52.423 |
+| `snapshotCompletedAt` | 20:03:55.077 |
+| `stoppedAt` (state `stopped`) | 20:03:55.222 |
+| `boat resume` sent, 116 s after the stop | 20:05:51.5 |
+| Resume answered `status: running` (a reclaim), `ready`, `archiveAfter` set again | +2.0 s end to end |
+
+A second run, a boatparty member (`bx_cp8vaexp`, deleted afterwards) with `idle_minutes = 1` under this change, behaved the same: the idle deadline boatparty recorded was 20:14:49.690, boat reported `stoppedAt` 20:14:56.019, and a `run` 34 s later resumed it onto the kept machine (`reclaimed: true`, `stopped_seconds: 34`, `restore_entries: 0`, 7.9 s from start to command). A `run` 20 s before the deadline was not warm: it pushed the deadline and looked again first (2.6 s from start to command, against 1.2 s warm).
+
+**Conclusion:** the idle stop began about 5 s after `archiveAfter` and was complete 6 to 8 s after it. A stopped sandbox reports `stoppedAt`, and `archiveAfter` becomes `null`; both change back on resume (`stoppedAt: null`), so how long a member was stopped must be read before resuming it. boatparty records it as `stopped_seconds`. A resume 116 s after the stop reclaimed the kept machine. Every auto-stop deadline boatparty sets is now recorded locally, and a command within 90 s of it (or past it) confirms the member with boat before it starts.
+
+## Kept machine, restores and stops: observed by gg-desktop (2026-11-28 to 2026-12-10)
+
+Observed by gg-desktop's remote CLI and reported in its commits and docs (the commit is named for each); not measured by boatparty unless the section above says so. Check a fact with a probe of our own before code depends on it, the first one especially.
+
+1. **Kept window.** A stopped machine is kept for about 10 minutes, unbilled; boat says "usually". A resume inside the window gets the same machine, counts no start and restores nothing: a median of 11 s end to end (58 of 59 under 30 s), against 177 s after the window (gg's run log, 2026-12-01 to 12-09; `9c36c7aac`, `85cb99827`). Section 5 records that a reclaim is free; the window itself is gg's observation. Our one resume 116 s after a stop reclaimed (above).
+2. **A connection survives a stop.** An SSH master opened before an idle stop answered 0.36 s after a resume onto the kept machine (`7dc04f999`, 2026-12-10). This complements the 2026-12-01 note that a stopped, retained machine accepted SSH.
+3. **Connection setup cost.** About 2.05 to 2.2 s at a 171 ms round trip, whatever the key exchange or cipher (`7dc04f999`).
+4. **Restore entries.** Files from boat's base image do not count toward a resume's restore entries: removing about 114k Rust doc files left the count unchanged, while deleting a 28k-file folder of gg's cut it from 441,528 to 413,727 (`3e135e0b1`, 2026-12-09). Fewer entries do not mean a faster restore: putting `node_modules` into one image file cut 99k entries but restored in a median 108 s against 98 s, over six paired cold resumes (`dc7f3e23a`).
+5. **Restore durations.** A new sandbox from a large saved snapshot restored in a median 219 s (2026-12-06 to 12-09). One restore stood at 91% for over 20 minutes (2026-12-04, `f90366f1f`).
+6. **System files mid-restore.** Before hydration finished, dpkg read `/var/lib/dpkg/status` as empty (`ab7065b47`, 2026-12-04): system files are restored lazily too, not only the home directory.
+7. **Ownership after a restore.** A restore brought directories back owned by root, with whole-second modification times (`5637136ab`, 2026-12-09).
+8. **Failing stops.** From 2026-12-04 to 12-06 one sandbox's stop never completed because every snapshot upload failed, and the sandbox stayed billed. `boat info` exposed `stop.status: "failing"` with an error (`1c81859a5`; read in gg's code, not seen raw). Idle auto-stops have taken nearly 10 minutes (`7afc5faac`). Our listing on 2026-12-11 shows the `stop` object's fields (`status`, `error`, `forced`, `requestedAt`, `lastAttemptAt`, `endedAt`) on running and stopping sandboxes.
+9. **Image accounts.** The image puts a `browser` account in the sandbox user's group (gid 1000), with a default umask of 002 (`ac4e6e221`, 2026-11-28).
+10. **`~/.cache` exception.** Boat's own docs say its snapshot keeps the Playwright and Deno folders under `~/.cache` and nothing else there (cited in `3097f12c3`). This refines section 4, which measured `~/.cache` as lost.
+11. **Starting into the idle stop.** gg lost 69 runs mid-run; about a third began 300 to 360 s after the previous command ended, right at its 5-minute idle stop (`98ca5a684`, 2026-11-30). Its fix confirms the deadline before a command within 90 s of it, which boatparty now does too.

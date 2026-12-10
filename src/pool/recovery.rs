@@ -208,6 +208,15 @@ pub(super) fn bring_up(
     run(pool, member, true, options)
 }
 
+/// A member whose files are complete, after [`wait_restore`].
+pub(super) struct Restored {
+    pub sandbox: Sandbox,
+    /// How long the wait took.
+    pub waited: Duration,
+    /// The most entries the provider said the restore had, when it said.
+    pub entries: Option<u64>,
+}
+
 fn seconds_env(key: &str, fallback: u64) -> Duration {
     Duration::from_secs(
         std::env::var(key)
@@ -228,9 +237,14 @@ pub(super) fn wait_restore(
     member: &Member,
     mut sandbox: Sandbox,
     ttl: u64,
-) -> Result<(Sandbox, Duration), AppError> {
+) -> Result<Restored, AppError> {
+    let mut entries = sandbox.restore_entries.map(|(_, total)| total);
     if sandbox.hydration.is_complete() {
-        return Ok((sandbox, Duration::ZERO));
+        return Ok(Restored {
+            sandbox,
+            waited: Duration::ZERO,
+            entries,
+        });
     }
     let timeout = seconds_env("BOATPARTY_HYDRATION_TIMEOUT_SECONDS", 1800);
     let stall = seconds_env(super::lease::STALL_LIMIT_ENV, 600);
@@ -246,13 +260,20 @@ pub(super) fn wait_restore(
                 format!("waiting for restore: {}", sandbox.condition()),
             ));
         }
+        if let Some((_, total)) = sandbox.restore_entries {
+            entries = entries.max(Some(total));
+        }
         if sandbox.hydration.is_complete() {
             pool.out.note(format_args!(
                 "{} restored its files in {}s",
                 member.name,
                 began.elapsed().as_secs()
             ));
-            return Ok((sandbox, began.elapsed()));
+            return Ok(Restored {
+                waited: began.elapsed(),
+                sandbox,
+                entries,
+            });
         }
         if let Some(reason) = watch.look(&sandbox, Instant::now(), stall) {
             return Err(AppError::new("restore_stalled", reason));
@@ -287,7 +308,7 @@ pub(super) fn wait_restore(
         if last_extension
             .is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs((ttl / 2).clamp(1, 60)))
         {
-            pool.provider.set_ttl(&sandbox.id, ttl)?;
+            super::deadline::set_ttl(pool.provider, &pool.store, &sandbox.id, ttl)?;
             last_extension = Some(Instant::now());
         }
         std::thread::sleep(wait::poll_interval());

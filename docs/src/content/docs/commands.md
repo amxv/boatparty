@@ -412,7 +412,7 @@ Guide: [Pools and leases](/docs/pools-and-leases).
 boatparty log [-n N]
 ```
 
-Recent `run`, `serve` and `pipe` invocations, oldest first. `-n`/`--limit` sets how many (default 20).
+Recent `run`, `serve` and `pipe` invocations, oldest first. `-n`/`--limit` sets how many (default 20). A run that resumed its sandbox is marked `[kept machine]` (boat gave back the machine it kept after the stop: no restore, no start counted) or `[new machine]`, and a last line sums up the starts of the last 7 days with their median prep time.
 
 ### skill
 
