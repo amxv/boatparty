@@ -10,7 +10,7 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
-## Unreleased
+## 0.8.0 - 2026-12-11
 
 - A command that starts close to its sandbox's auto-stop no longer runs into boat's idle stop. boatparty records every auto-stop deadline it sets; within 90 seconds of it (or half the idle length, when shorter), or past it, a command first moves the deadline and checks that the sandbox still runs, resuming it if boat already stopped it. Every other command keeps the warm path, with no call to boat before it starts.
 - `runs.jsonl`, `run --json` and `start --json` record how each start went: `resumed`, `reclaimed` (the resume took back the machine boat kept after the stop), `stopped_seconds` and `restore_entries`. `log` marks kept-machine and new-machine starts and ends with a summary of the last 7 days' starts, also in `log --json` as `starts`.
