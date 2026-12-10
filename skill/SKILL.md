@@ -143,9 +143,10 @@ On a warm connection the environment check uses local observations. Run `env sta
 
 ## Long-running helpers and artifacts
 
-- Per-command RAM `TMPDIR` expires at exit. Set `[run] state_dir = true` (default false) and keep durable scratch, mounts and sockets under `$BOATPARTY_STATE_DIR`.
+- Per-command RAM `TMPDIR` expires at exit (it stays while a daemon the command started still uses it). Ctrl-C stops the command's whole session; a daemon that called `setsid` keeps running. Set `[run] state_dir = true` (default false) and keep durable scratch, mounts and sockets under `$BOATPARTY_STATE_DIR`.
 - Configure `[[service]]` with name, start, check and stop. Use `service up|down|status [NAME]`. A helper gets its own session and persistent TMPDIR. Ports default to empty. `autostart = true` starts it during preparation. `keep_awake = true` keeps a healthy member running and **costs VM time**. Both default to false.
 - For repeated screenshots use `fetch --merge --move shots evidence/`. Both flags are opt-in. Merge preserves local-only files. Move removes unchanged source files only after verified installation.
+- An ensure step's `check` must pass after its run; a run that leaves it failing runs again with `BOATPARTY_ENSURE_REPAIR=1` and then fails the step. Setup steps wait while a sandbox is still restoring.
 - Setup and ensure default to layered file order and 600 seconds per step. Use `before = "pnpm-install"`, `after = "tools"` or `timeout_seconds = 1800` on the step.
 - In a project with a named environment, preserve sandbox-only files and replace a 0.6.x no-env base with `base rm` and `base build`. Remove and recreate affected members.
 - A new base builder starts blank by default. In projects without a named environment, `base build --from MEMBER` requires a stopped source created without an environment and a fresh builder slot. Never seed with project credentials on disk.

@@ -75,6 +75,7 @@ The installers read their own variables: `BOATPARTY_VERSION` and `BOATPARTY_INST
 | --- | --- | --- |
 | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` | `[run] git_identity` | Your local Git identity |
 | `TMPDIR` | `[run] ram_tmp` | A private in-memory directory for the command |
+| `BOATPARTY_ENSURE_REPAIR` | `[[ensure]]` steps only | `1` while an ensure step runs because its `check` failed, `0` otherwise |
 | `BOATPARTY_FORWARD_URL` | `serve --forward` | The first local forward's URL |
 | `BOATPARTY_FORWARD_URLS` | `serve --forward` | Every local forward's URL, separated by spaces |
 | `BOATPARTY_FORWARD_<REMOTEPORT>_URL` | `serve --forward` | The URL for one sandbox port |

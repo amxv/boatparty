@@ -16,7 +16,9 @@ XDG_CACHE_HOME = "/home/user/.boatparty/cache/xdg"
 
 [[ensure]]
 # Install node_modules when the lockfile or Node.js changes, or when a
-# restore left packages without their files.
+# restore left packages without their files. pnpm trusts a node_modules
+# that matches its lockfile and changes nothing in it, so a repair (the
+# check failed) installs into an empty node_modules, from pnpm's store.
 name = "pnpm-install"
 requires = ["package.json", "pnpm-workspace.yaml"]
 key_files = ["pnpm-lock.yaml", "pnpm-workspace.yaml"]
@@ -28,7 +30,10 @@ test -d node_modules && perl -e '
   exit((grep { !-f "$_/package.json" } @packages) ? 1 : 0);
 '
 '''
-run = "if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi"
+run = '''
+if [ "${BOATPARTY_ENSURE_REPAIR:-0}" = 1 ]; then rm -rf node_modules; fi
+if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi
+'''
 
 [base]
 warm = '''

@@ -29,25 +29,60 @@ sample_memory() {
     }' "$1" "$2"
 }
 
-# Signal the command's whole process group: TERM, then KILL for whatever is
-# still there a few seconds later.
-kill_group() {
-  local pid="$1" group_signalled=0 _
+# Signal the command's whole session (see session_pl): TERM, then KILL for
+# whatever is still there a few seconds later.
+kill_session() {
+  local pid="$1" signalled=0 _
   # Before setsid the forked shell can take TERM and still exec the
-  # launcher. Keep looking for the group while that leader is alive.
+  # launcher. Keep looking for the session while that leader is alive.
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if [[ "$group_signalled" == 1 ]]; then
-      kill -0 -- "-$pid" 2>/dev/null || return 0
-    elif kill -TERM -- "-$pid" 2>/dev/null; then
-      group_signalled=1
-    elif ! kill -TERM "$pid" 2>/dev/null && ! kill -0 -- "-$pid" 2>/dev/null; then
-      # Neither the leader nor a group it left behind still exists.
+    if [[ "$signalled" == 1 ]]; then
+      signal_session 0 "$pid" || return 0
+    elif signal_session TERM "$pid"; then
+      signalled=1
+    elif ! kill -TERM "$pid" 2>/dev/null && ! signal_session 0 "$pid"; then
+      # Neither the leader nor a session it left behind still exists.
       return 0
     fi
     sleep 0.5
   done
-  if [[ "$group_signalled" == 0 ]]; then kill -KILL "$pid" 2>/dev/null || true; fi
-  kill -KILL -- "-$pid" 2>/dev/null || true
+  if [[ "$signalled" == 0 ]]; then kill -KILL "$pid" 2>/dev/null || true; fi
+  signal_session KILL "$pid" || true
+}
+
+# Each command's RAM TMPDIR is <shm>/boatparty-<nonce>, and <dir>.owner holds
+# its runner's pid until the command ends. Only the command gets the folder
+# as TMPDIR (not this runner, its sampler or its watchers), so a live process
+# whose environment still names it after the command ended is one the
+# command left running: a daemon it started with setsid, or a background job
+# it did not wait for. Such a process keeps its folder; a later command
+# removes it once nothing uses it. Only Linux shows other processes'
+# environments; elsewhere a folder counts as unused.
+run_tmp_in_use() {
+  [[ -r /proc/self/environ ]] || return 1
+  # This runner's environment has no TMPDIR=<dir>, nor has grep's.
+  grep -qsxzF -- "TMPDIR=$1" /proc/[0-9]*/environ
+}
+
+# At the end of a command: its folder goes unless a process it left uses it.
+release_run_tmp() {
+  cleanup_files "$1.owner"
+  run_tmp_in_use "$1" && return 0
+  cleanup_tree "$1" "command scratch"
+}
+
+# Remove earlier commands' folders that nothing uses any more: their runner
+# is gone and no live process was started with them as TMPDIR.
+sweep_run_tmps() {
+  local dir owner
+  for dir in "$1"/boatparty-*; do
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    owner="$(cat "$dir.owner" 2>/dev/null || true)"
+    if [[ "$owner" =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null; then continue; fi
+    run_tmp_in_use "$dir" && continue
+    cleanup_tree "$dir" "stale scratch" 2>/dev/null
+    cleanup_files "$dir.owner"
+  done
 }
 
 # Writes the command's changes to the checkout as a patch against the latest
@@ -108,14 +143,15 @@ finish() {
 # the steps and the command; exports [run.env] and BOATPARTY=1; runs the setup steps
 # (first command after a start) and the ensure steps, announcing them with
 # the event "preparing"; then runs the shell line in the checkout in a
-# session of its own with stdin detached and a private RAM TMPDIR, and diffs
+# session of its own with stdin detached and a private RAM TMPDIR (kept for
+# processes the command leaves running; see run_tmp_in_use), and diffs
 # what it changed. A failing step ends the invocation with the step's exit
 # code and the event "failed-step <section>.<name>"; the command does not
 # run.
 #
 # In attached-run and serve, stdin stays open for as long as the client wants the command: end of file
 # (the client closed it, or the client died and its SSH channel closed)
-# terminates the command's process group. On a shared SSH master that is the
+# terminates the command's session. On a shared SSH master that is the
 # only sign of a dead client; the session itself survives it.
 #
 # serve <nonce> ... <command> <ready-port or ->: the same for a server (see
@@ -123,7 +159,7 @@ finish() {
 # event "ready" follows once that port listens.
 mode_run() {
   local nonce="$1" wip="$3" command="$9" ready_port="${10:--}" rc=0 pid watcher ready=""
-  local shm run_tmp="" old_tmp
+  local shm run_tmp="" tmp_env=()
   if [[ "$serve_mode" == 1 && "$ready_port" != - && ! "$ready_port" =~ ^[0-9]+$ ]]; then
     echo "boatparty runner: bad ready port $ready_port" >&2
     exit 2
@@ -159,16 +195,15 @@ mode_run() {
   fi
   if [[ "$CHECKOUT_CHANGED" == 1 ]] && floor_on; then wait_next_second; fi
   # Restored machines pay a lot per fsync, which makes scratch-heavy tests
-  # slow; a private RAM TMPDIR keeps scratch I/O off the disk.
+  # slow; a private RAM TMPDIR keeps scratch I/O off the disk. The command
+  # alone gets it (see run_tmp_in_use).
   shm="${BOATPARTY_RUNNER_SHM:-/dev/shm}"
   if [[ "$bp_ram_tmp" == 1 && -d "$shm" && -w "$shm" ]]; then
-    while IFS= read -r -d '' stale; do
-      cleanup_tree "$stale" "stale scratch" 2>/dev/null
-    done < <(find "$shm" -maxdepth 1 -type d -name 'boatparty-*' -mmin +1440 -print0 2>/dev/null)
+    sweep_run_tmps "$shm"
     run_tmp="$shm/boatparty-$nonce"
-    old_tmp="${TMPDIR-}"
+    printf '%s\n' "$$" >"$run_tmp.owner"
     mkdir -m 700 "$run_tmp" 2>/dev/null || mkdir -p "$run_tmp"
-    export TMPDIR="$run_tmp"
+    tmp_env=(env "TMPDIR=$run_tmp")
   fi
   # SSH sessions default to a soft limit of 1024 open files, which makes
   # file-heavy test suites fail with EMFILE.
@@ -182,11 +217,12 @@ mode_run() {
   local start_total="$cpu_total" start_steal="$cpu_steal"
   exec 8<&0
   printf '\n%s!started\n' "$nonce" >&2
-  # A session of its own, so a cancel can signal the whole process group.
+  # A session of its own, so a cancel can signal the whole session (under
+  # supervise, the session the detached supervisor made for this runner).
   if [[ "$mode" == supervise ]]; then
-    bash -c "$command" </dev/null 8<&- 5>&- &
+    ${tmp_env[@]+"${tmp_env[@]}"} bash -c "$command" </dev/null 8<&- 5>&- &
   else
-    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' bash -c "$command" </dev/null 8<&- 5>&- &
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' ${tmp_env[@]+"${tmp_env[@]}"} bash -c "$command" </dev/null 8<&- 5>&- &
   fi
   pid=$!
   printf '%s\n' "$pid" >"$state/out/$nonce.pid"
@@ -202,7 +238,7 @@ mode_run() {
       # Read until end of file; nothing is sent after the pack.
       while IFS= read -r -d '' ignored <&8; do :; done
       : >"$state/out/$nonce.cancelled"
-      kill_group "$pid"
+      kill_session "$pid"
     ) </dev/null >/dev/null 2>&1 &
     watcher=$!
   fi
@@ -239,10 +275,7 @@ mode_run() {
   fi
   stop_token
   cleanup_files "$state/out/$nonce.pid" "$state/out/$nonce.serve" "$state/out/$nonce.owner"
-  if [[ -n "$run_tmp" ]]; then
-    cleanup_tree "$run_tmp" "command scratch"
-    if [[ -n "$old_tmp" ]]; then export TMPDIR="$old_tmp"; else unset TMPDIR; fi
-  fi
+  if [[ -n "$run_tmp" ]]; then release_run_tmp "$run_tmp"; fi
   exec 5>&-
   trim_caches || echo "boatparty: cache pruning failed" >&2
   local oom boot prev_boot prev_count
@@ -271,11 +304,11 @@ mode_fetch_patch() {
   rm -f "$file"
 }
 
-# kill <nonce>: terminate a running command's process group.
+# kill <nonce>: terminate a running command's session.
 mode_kill() {
   local pid
   pid="$(cat "$state/out/$1.pid" 2>/dev/null || true)"
-  if [[ -n "$pid" ]]; then kill_group "$pid"; fi
+  if [[ -n "$pid" ]]; then kill_session "$pid"; fi
 }
 
 # settle <spec>: the last step on a builder before its disk is saved as a

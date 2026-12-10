@@ -6,7 +6,7 @@ category: Guides
 summary: Detached services, persistent scratch, idle billing and repeated artifact collection.
 ---
 
-A RAM-backed `TMPDIR` belongs to one command. The runner removes it when that command exits. A busy mount can leave its directory behind with a warning. Put mounts, sockets and device state that need to survive the command on the member's persistent disk.
+A RAM-backed `TMPDIR` belongs to one command. The runner removes it when that command exits, unless a process the command left running (a daemon it started) still has it as its `TMPDIR`: then the directory stays until that process ends, and a later command removes it. A busy mount can leave its directory behind with a warning. Put mounts, sockets and device state that need to survive the command on the member's persistent disk.
 
 ```toml
 [run]

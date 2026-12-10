@@ -23,9 +23,9 @@ Each one carries only what boat's image lacks for its stack. The image already h
 | Preset | Ensure steps | Environment and caches | Build outputs | Base warm-up |
 | --- | --- | --- | --- | --- |
 | `rust` | Install the toolchain from `rust-toolchain.toml`; `cargo fetch --locked` when `Cargo.lock` changes | `CARGO_HOME=/usr/local/cargo`, `RUSTUP_HOME=/usr/local/rustup` (both survive a new machine), `CARGO_NET_GIT_FETCH_WITH_CLI=true` | `target`, mtimes floored, `incremental` as a cache dir | `cargo build --all-targets` and `cargo test --no-run` |
-| `node` | `npm ci` (or `npm install` without a lockfile) when the lockfile or Node.js version changes, or a package's files are missing | Script runner `npm run` | | `npm run build --if-present` |
-| `pnpm` | `pnpm install --frozen-lockfile` when `pnpm-lock.yaml`, `pnpm-workspace.yaml`, Node.js or pnpm changes | Script runner `pnpm run`; `XDG_CACHE_HOME` moved somewhere that survives a new machine | | `pnpm run --if-present build` |
-| `bun` | Install the Bun version `package.json` pins (checksum-verified); `bun install --frozen-lockfile` when the lockfile or Bun changes | Script runner `bun run`; `~/.bun/bin` first on `PATH` | | `bun run build` if a build script exists |
+| `node` | `npm ci` (or `npm install` without a lockfile) when the lockfile or Node.js version changes, or a package's files are missing (a repair starts from an empty `node_modules`) | Script runner `npm run` | | `npm run build --if-present` |
+| `pnpm` | `pnpm install --frozen-lockfile` when `pnpm-lock.yaml`, `pnpm-workspace.yaml`, Node.js or pnpm changes, or a package's files are missing (a repair starts from an empty `node_modules`, since pnpm leaves an install that matches its lockfile alone) | Script runner `pnpm run`; `XDG_CACHE_HOME` moved somewhere that survives a new machine | | `pnpm run --if-present build` |
+| `bun` | Install the Bun version `package.json` pins (checksum-verified); `bun install --frozen-lockfile` when the lockfile or Bun changes, or when `node_modules` no longer matches `package.json`: a package lost its `package.json` or a `bin` file, a dependency has no top-level entry, or a top-level entry is left over from an earlier install (a link for a dependency `package.json` dropped, or a package directory `bun.lock` no longer lists) (a repair starts from an empty `node_modules`, since `bun install` fixes none of these) | Script runner `bun run`; `~/.bun/bin` first on `PATH` | | `bun run build` if a build script exists |
 | `python` | `uv sync --frozen` with `uv.lock`; otherwise a `.venv` with `requirements*.txt` or the project installed | `VIRTUAL_ENV` and `PATH` point at `.venv`; pip and uv caches moved somewhere that survives | | Byte-compile the project |
 | `go` | `go mod download` when `go.mod`, `go.sum` or the Go version changes | `GOCACHE` moved somewhere that survives a new machine | | `go build ./...` and compile tests |
 
@@ -135,7 +135,7 @@ check = "redis-cli ping"
 run = "sudo service redis-server start"
 ```
 
-A setup step runs before the first command after each **boot** of the sandbox's machine, that is after a create or a resume onto a new machine (a resume that reclaims the kept machine keeps its effects), and again when the setup steps change. If its `check` succeeds, it is skipped. Use setup steps for things that do not survive a reboot: services, mounts, kernel settings.
+A setup step runs before the first command after each **boot** of the sandbox's machine, that is after a create or a resume onto a new machine (a resume that reclaims the kept machine keeps its effects), and again when the setup steps change. If its `check` succeeds, it is skipped. Use setup steps for things that do not survive a reboot: services, mounts, kernel settings. Setup steps never run while the machine is still restoring its files, or while its package database (`dpkg`) does not read whole: an install there once rewrote the database with only what it installed and broke `apt` on that machine for good. They wait for the next command, with a note.
 
 ### Ensure steps
 
@@ -154,6 +154,8 @@ An ensure step keeps something up to date with its inputs. Its **key** is the co
 
 - the key changed since the step last succeeded (for example, `package-lock.json` changed), or
 - its `check` fails (for example, `node_modules` went missing).
+
+After it runs, its `check` must pass. A run that leaves the check failing runs once more as a repair, and a repair that leaves it failing fails the step with the check's output: an install that trusts a broken `node_modules` is reported, not passed. The run sees `BOATPARTY_ENSURE_REPAIR=1` when it runs because its check failed and `0` otherwise, which is how the Node.js presets start from an empty `node_modules` only for a repair.
 
 On the very first run, a passing `check` records the key and skips the step, so an already-prepared checkout (such as one from a base) is not reinstalled.
 

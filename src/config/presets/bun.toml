@@ -38,25 +38,82 @@ ln -sf bun "$HOME/.bun/bin/bunx"
 '''
 
 [[ensure]]
-# Install node_modules when the lockfile or Bun changes, or when a restore
-# left packages without their files.
+# Install node_modules when the lockfile or Bun changes, or when it no
+# longer matches package.json: a restore left packages without their
+# package.json or a file their `bin` names, a dependency package.json names
+# has no top-level entry, or a top-level entry is left over from an earlier
+# install (a link of the isolated layout for a dependency package.json no
+# longer names, or a package directory of the hoisted layout bun.lock no
+# longer lists). `bun install` fixes none of these by itself: it checks only
+# that each package's directory exists, and it never removes what it
+# installed earlier. So a repair (the check failed) installs
+# into an empty node_modules, from Bun's cache.
 name = "bun-install"
 requires = ["package.json"]
 key_files = ["bun.lock", "bun.lockb"]
 key_command = "bun --version"
 check = '''
-test -d node_modules && perl -e '
-  my @packages = grep { !m{/\@[^/]*$} } glob("node_modules/*");
-  push @packages, glob("node_modules/\@*/*");
+test -d node_modules && perl -MJSON::PP -MCwd=abs_path -e '
+  sub manifest {
+    open(my $file, "<", "$_[0]/package.json") or return undef;
+    local $/;
+    my $data = eval { JSON::PP->new->relaxed->decode(<$file>) };
+    return ref $data eq "HASH" ? $data : undef;
+  }
+  my $root = manifest(".") || {};
+  my @problems;
+  my %checked;
+  sub whole {
+    my ($name, $dir) = @_;
+    return if $checked{abs_path($dir) // $dir}++;
+    my $data = manifest($dir);
+    return push @problems, "$name has no package.json" unless $data;
+    my $bin = $data->{bin};
+    my @bins = ref $bin eq "HASH" ? values %$bin : ref $bin ? () : defined $bin ? ($bin) : ();
+    for (grep { defined && !ref } @bins) { push @problems, "$name lost $_" unless -e "$dir/$_" }
+  }
+  # The hoisted layout keeps real directories at the top; one bun.lock no
+  # longer lists is left over from an earlier install.
+  my %locked;
+  if (open(my $lock, "<", "bun.lock")) {
+    local $/;
+    my $data = eval { JSON::PP->new->relaxed->decode(<$lock>) };
+    %locked = map { $_ => 1 } keys %{ $data->{packages} } if ref $data eq "HASH" && ref $data->{packages} eq "HASH";
+  }
+  my %declared;
+  for my $field (qw(dependencies devDependencies optionalDependencies peerDependencies)) {
+    $declared{$_} = $field for keys %{ ref $root->{$field} eq "HASH" ? $root->{$field} : {} };
+  }
+  my @top = grep { !m{^node_modules/\@[^/]*$} } glob("node_modules/*"), glob("node_modules/\@*/*");
+  for my $entry (@top) {
+    (my $name = $entry) =~ s{^node_modules/}{};
+    if (-l $entry && readlink($entry) =~ m{(^|/)\.bun/} && !$declared{$name}) {
+      push @problems, "$name is no longer in package.json";
+      next;
+    }
+    if (%locked && !-l $entry && !$locked{$name}) {
+      push @problems, "$name is no longer in bun.lock";
+      next;
+    }
+    whole($name, $entry);
+  }
   for my $entry (glob("node_modules/.bun/*")) {
     next unless $entry =~ m{/((?:\@[^/+]+\+)?[^/@]+)\@[^/]+$};
     (my $name = $1) =~ s{\+}{/};
-    push @packages, "$entry/node_modules/$name";
+    whole($name, "$entry/node_modules/$name");
   }
-  exit((grep { !-f "$_/package.json" } @packages) ? 1 : 0);
+  for my $name (sort keys %declared) {
+    next unless $declared{$name} =~ /^(dependencies|devDependencies)$/;
+    push @problems, "$name is not installed" unless -e "node_modules/$name";
+  }
+  print STDERR "node_modules: $_\n" for @problems;
+  exit(@problems ? 1 : 0);
 '
 '''
-run = "if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; else bun install; fi"
+run = '''
+if [ "${BOATPARTY_ENSURE_REPAIR:-0}" = 1 ]; then rm -rf node_modules; fi
+if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; else bun install; fi
+'''
 
 [base]
 warm = '''

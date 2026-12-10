@@ -444,6 +444,73 @@ fn end_of_stdin_terminates_the_commands_whole_process_group() {
     ));
 }
 
+/// A cancel stops the command's whole session: a child that made a process
+/// group of its own (an app's sidecar, a shell with job control) stops with
+/// it. A daemon that left the session with setsid is not the command's any
+/// more and keeps running. Linux only: the session is read from /proc.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_cancel_stops_process_groups_the_command_started_but_not_its_daemons() {
+    let root = TempDir::new("run-session");
+    let local = base_repo(root.path());
+    let host = LocalRunner::new(root.path(), "remote");
+    let head = git(&local, &["rev-parse", "HEAD"]);
+    run(&local, &host, &mut Vec::new(), "true");
+    let group_file = root.path().join("group.pid");
+    let daemon_file = root.path().join("daemon.pid");
+    let command = format!(
+        "perl -e 'setpgrp(0, 0); $SIG{{TERM}} = \"IGNORE\"; exec \"sleep\", 120' & echo $! > '{}'; \
+         perl -MPOSIX -e 'POSIX::setsid(); exec \"sleep\", 120' </dev/null >/dev/null 2>&1 & echo $! > '{}'; \
+         sleep 120",
+        group_file.display(),
+        daemon_file.display()
+    );
+    let mut runner = host
+        .command(&[
+            "attached-run".into(),
+            "app".into(),
+            "nsession".into(),
+            "0".into(),
+            head.clone(),
+            head,
+            "main".into(),
+            "keep".into(),
+            "full".into(),
+            "-".into(),
+            command,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = runner.stdin.take().unwrap();
+    stdin.write_all(b"\n\n").unwrap();
+    let read = |file: &Path| -> Option<u32> { fs::read_to_string(file).ok()?.trim().parse().ok() };
+    assert!(eventually(Duration::from_secs(10), || {
+        read(&group_file).is_some() && read(&daemon_file).is_some()
+    }));
+    let (group, daemon) = (read(&group_file).unwrap(), read(&daemon_file).unwrap());
+    assert!(boatparty::system::pid_alive(group));
+    // The client cancels: its end of stdin closes.
+    drop(stdin);
+    assert!(
+        eventually(Duration::from_secs(15), || !boatparty::system::pid_alive(
+            group
+        )),
+        "a process group of the command's own outlived the cancel"
+    );
+    let output = runner.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(143));
+    assert!(
+        boatparty::system::pid_alive(daemon),
+        "a daemon that left the session is not stopped"
+    );
+    let _ = std::process::Command::new("kill")
+        .arg(daemon.to_string())
+        .status();
+}
+
 // ----- `run` end to end -----------------------------------------------
 
 use common::e2e::{E2e, ID};

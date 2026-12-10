@@ -6,7 +6,7 @@
 # - with a ready port, the event "ready" is sent once when something listens
 #   on that port on the sandbox.
 # It stops the same way a command does: end of file on stdin (the client
-# cancelled, or died and its connection closed) terminates its process group.
+# cancelled, or died and its connection closed) terminates its session.
 
 serve_mode=0
 

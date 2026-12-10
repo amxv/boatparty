@@ -66,6 +66,33 @@ is_hydrating() {
   return 1
 }
 
+# boat's restore can bring files back owned by root (another project saw
+# Cargo's incremental session directories come back that way, 2026-12-09,
+# and rustc then could not garbage-collect them), so the sandbox user cannot
+# change or remove its own files. Once per boot, before the first command
+# and never while files are still arriving, everything root owns under the
+# home directory (BOATPARTY_RUNNER_HOME stands in for it in tests) and the
+# checkout goes back to the user. Detached, so no command waits for the walk
+# (about 7 s over 380,000 entries); without passwordless sudo it does
+# nothing.
+give_back_files() {
+  local marker="$state/owned" boot home="${BOATPARTY_RUNNER_HOME:-${HOME:-}}" roots=()
+  [[ -n "$home" && -d "$home" ]] || return 0
+  boot="$(boot_id)"
+  [[ -f "$marker" && "$(cat "$marker")" == "$boot" ]] && return 0
+  is_hydrating && return 0
+  printf '%s\n' "$boot" >"$marker"
+  [[ "$(id -u)" != 0 ]] || return 0
+  roots=("$home")
+  case "$repo/" in
+    "$home"/*) ;;
+    *) if [[ -d "$repo" ]]; then roots+=("$repo"); fi ;;
+  esac
+  # Without the runner's lock descriptors, which would hold its locks.
+  perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sudo -n find "${roots[@]}" -xdev -user root \
+    -exec chown -h "$(id -u):$(id -g)" {} + </dev/null >/dev/null 2>&1 4>&- 5>&- 6>&- 8>&- 9>&- &
+}
+
 # [run.env] in order, then BOATPARTY=1. Values are expanded by bash in the
 # checkout, as inside double quotes ($HOME, $PATH, $PWD).
 apply_env() {

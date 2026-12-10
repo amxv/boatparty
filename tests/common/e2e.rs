@@ -154,6 +154,7 @@ impl E2e {
             .env("BOATPARTY_RUNNER_REPO", self.remote().join("app"))
             .env("BOATPARTY_RUNNER_STATE", self.remote().join(".boatparty"))
             .env("BOATPARTY_RUNNER_JOBS", self.root.path().join("jobs"))
+            .env("BOATPARTY_RUNNER_HOME", self.remote())
             .env("PATH", path)
             .env_remove("FAKE_SSH_CHECK")
             .env_remove("BOATPARTY_SIGNED_URL_MIN_BYTES");

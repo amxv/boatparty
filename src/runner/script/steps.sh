@@ -9,21 +9,32 @@ step_shell() {
   python3 -c '
 import os, signal, subprocess, sys
 p = subprocess.Popen(["bash", "-c", sys.argv[2]], start_new_session=True)
-def terminate(signum, frame):
+def kill_session():
+    # The whole session, including process groups of its own a step started.
     try:
         os.killpg(p.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except OSError:
         pass
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            fields = open("/proc/" + entry + "/stat").read().rsplit(")", 1)[1].split()
+            if int(fields[3]) == p.pid:
+                os.kill(int(entry), signal.SIGKILL)
+        except (OSError, ValueError, IndexError):
+            pass
+def terminate(signum, frame):
+    kill_session()
     sys.exit(128 + signum)
 for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(sig, terminate)
 try:
     rc = p.wait(timeout=int(sys.argv[1]))
 except subprocess.TimeoutExpired:
-    try:
-        os.killpg(p.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    kill_session()
     p.wait()
     open(sys.argv[3], "w").close()
     rc = 124
@@ -70,18 +81,34 @@ check_passes() {
   [[ -n "$1" ]] && step_shell "$1" </dev/null >/dev/null 2>&1 9>&-
 }
 
+# Whether the system's package database reads whole. While boat restores a
+# machine lazily, dpkg has read /var/lib/dpkg/status as empty (2026-12-04, on
+# another project's sandbox): every package then looked missing, and the
+# install that followed rewrote the database with only what it installed,
+# which broke apt on that machine for good. coreutils is installed on every
+# Debian and Ubuntu; a machine without dpkg has nothing to check.
+package_database_whole() {
+  command -v dpkg-query >/dev/null 2>&1 || return 0
+  # shellcheck disable=SC2016 # dpkg's format, not the shell's
+  [[ "$(dpkg-query -W -f='${Status}' coreutils 2>/dev/null)" == "install ok installed" ]]
+}
+
 # [[setup]] after every start of the machine: when this boot has not run the
-# current setup steps yet, each runs unless its check succeeds.
+# current setup steps yet, each runs unless its check succeeds. Never on a
+# machine that is still restoring its files: the steps wait for the next
+# command (the client waits for the restore before any command, so this is
+# a guard).
 run_setup() {
   local n=${#bp_setup_names[@]} i marker want why boot
   ((n)) || return 0
   boot="$(boot_id)"
-  # A setup that first saw a lazy mount runs again once the checkout moves.
+  # A setup that saw the checkout served from the retired path runs again
+  # once the checkout moves.
   export BOATPARTY_RETIRED_ROOT="${BOATPARTY_RUNNER_RETIRED_ROOT:-/var/lib/ascii-lazy/retired/}"
   export BOATPARTY_RESTARTED_FROM="${bp_restart_seconds:-}"
   export BOATPARTY_RETIRED_CHECKOUT=0
   case "$(cd "$repo" && pwd -P)/" in "$BOATPARTY_RETIRED_ROOT"*) BOATPARTY_RETIRED_CHECKOUT=1 ;; esac
-  if is_hydrating || [[ -d "${BOATPARTY_RETIRED_ROOT%/}/home/${repo#"$HOME"/}" ]]; then
+  if [[ -d "${BOATPARTY_RETIRED_ROOT%/}/home/${repo#"$HOME"/}" ]]; then
     BOATPARTY_RETIRED_CHECKOUT=1
   fi
   local roots
@@ -94,6 +121,10 @@ run_setup() {
     git hash-object --stdin)"
   want="$want $BOATPARTY_RETIRED_CHECKOUT $BOATPARTY_RESTARTED_FROM"
   [[ -f "$marker" && "$(cat "$marker")" == "$want" ]] && return 0
+  if is_hydrating || ! package_database_whole; then
+    echo "boatparty: note: setup steps wait for the next command: the sandbox is still restoring its files" >&2
+    return 0
+  fi
   why="the sandbox started"
   if [[ -f "$marker" && "$(cut -d' ' -f1 "$marker")" == "$boot" ]]; then
     why="the setup steps changed"
@@ -133,9 +164,14 @@ ensure_key() {
 
 # [[ensure]] before a command: a step runs when its key changed since it
 # last succeeded, or when its check fails. A step whose directory does not
-# exist is skipped.
+# exist is skipped. After its run the check must pass: a run that leaves it
+# failing runs once more as a repair, and a repair that leaves it failing
+# fails the step with the check's output, so a repair that changes nothing
+# is reported instead of passing silently. A run sees
+# BOATPARTY_ENSURE_REPAIR=1 when it runs because its check failed, 0
+# otherwise.
 run_ensure() {
-  local n=${#bp_ensure_names[@]} i name dir key keyfile why rc
+  local n=${#bp_ensure_names[@]} i name dir key keyfile why rc repair out
   ((n)) || return 0
   mkdir -p "$state/ensure/$project"
   for ((i = 0; i < n; i++)); do
@@ -169,15 +205,33 @@ run_ensure() {
     fi
     step_in_time ensure "$name" || return $?
     if [[ -n "$why" ]]; then
-      rc=0
-      run_step ensure "$name" "$why" "${bp_ensure_runs[$i]}" || rc=$?
-      if [[ "$rc" != 0 ]]; then
-        cd "$repo"
-        return "$rc"
-      fi
+      repair=0
+      if [[ "$why" == "its check failed" ]]; then repair=1; fi
+      while :; do
+        rc=0
+        export BOATPARTY_ENSURE_REPAIR="$repair"
+        run_step ensure "$name" "$why" "${bp_ensure_runs[$i]}" || rc=$?
+        unset BOATPARTY_ENSURE_REPAIR
+        if [[ "$rc" != 0 ]]; then
+          cd "$repo"
+          return "$rc"
+        fi
+        cd "$dir"
+        [[ -n "${bp_ensure_checks[$i]}" ]] || break
+        if out="$(step_shell "${bp_ensure_checks[$i]}" </dev/null 2>&1 9>&-)"; then break; fi
+        step_in_time ensure "$name" || return $?
+        if [[ "$repair" == 1 ]]; then
+          if [[ -n "$out" ]]; then printf '%s\n' "$out" >&2; fi
+          echo "boatparty: ensure step $name ran, but its check still fails; the command did not run" >&2
+          failed_step="ensure.$name"
+          cd "$repo"
+          return 1
+        fi
+        repair=1
+        why="its check failed after the run"
+      done
       # Keyed on what is there now, so a step that rewrites a key file
       # settles instead of running again next time.
-      cd "$dir"
       key="$(ensure_key "$i")"
       step_in_time ensure "$name" || return $?
       printf '%s\n' "$key" >"$keyfile"
@@ -191,6 +245,7 @@ run_ensure() {
 prepare_command() {
   local rc=0
   lock_checkout
+  give_back_files || true
   heal_caches || echo "boatparty: checking the build caches failed" >&2
   run_setup || rc=$?
   if [[ "$rc" == 0 ]]; then run_ensure || rc=$?; fi

@@ -20,7 +20,7 @@ sequenceDiagram
     participant S as Sandbox supervisor
     participant P as Your command
     C->>S: start the command
-    S->>P: run in its own process group
+    S->>P: run in its own session
     P-->>S: output (captured to files)
     S-->>C: stream output, client confirms offsets
     Note over C,S: Wi-Fi drops
@@ -40,7 +40,7 @@ boatparty: SSH disconnected; reconnecting to the running command
 
 boatparty keeps trying to reconnect for up to ten minutes. When it gets through, output resumes exactly where it stopped (nothing is repeated or lost), and the run ends normally with the command's own exit code. Ctrl-C still cancels the remote command while boatparty is reconnecting.
 
-If your client never comes back (the laptop went to sleep, the process was killed), the supervisor stops the command's whole process group after ten minutes without contact, so nothing runs forever.
+If your client never comes back (the laptop went to sleep, the process was killed), the supervisor stops the command's whole session after ten minutes without contact, so nothing runs forever. That includes process groups of their own the command started (an app's helper processes, a shell with job control). A process that left the session with `setsid`, as a daemon does, is no longer the command's and keeps running.
 
 If the sandbox can no longer provide the rest of the output and the exit status, the run ends with 125 and:
 
@@ -68,6 +68,9 @@ While a sandbox is restoring:
 - Commands wait before syncing or running anything; `stop` waits before stopping. A command on a sandbox whose files are complete and whose SSH connection is live makes no provider call and never waits, unless it starts close to the sandbox's auto-stop (see [How it works](/docs/how-it-works)).
 - boatparty never lets the sandbox stop for idleness, and pushes its idle deadline past the restore, so the next command does not have to start over.
 - A restore that reports progress but makes none for 10 minutes, or takes longer than 30 minutes overall, is treated as **stalled** and triggers recovery (below). When boat reports no progress at all (as for a freshly forked sandbox), only the 30-minute limit applies.
+- The runner itself never runs [setup steps](/docs/presets#setup-steps) on a machine that is still restoring, or whose package database (`dpkg`) does not read whole: they wait for the next command, with a note. This guards the case where a command reaches the sandbox some other way while it restores.
+
+Once the files are complete, the first `run`, `serve` or `gate` of each boot gives back to the sandbox user every file under the home directory (and the checkout) that root owns: boat's restore has brought files back owned by root, which the user's tools then cannot change or remove (rustc, for one, could not clean up its incremental caches). This runs in the background with `sudo`, so no command waits for it.
 
 ### Waiting for another process
 
@@ -113,7 +116,7 @@ Run summaries and `--json` results report when a run went through recovery (`res
 
 ### Build outputs after a restart
 
-A snapshot restart or a move to a new machine can leave build outputs partially written or pointing at paths that no longer exist. The Rust preset handles this: after a restart it removes Cargo units written close to the snapshot and units that reference a retired path, so Cargo rebuilds them instead of failing. The runner also drops compiler cache entries that a restore left unreadable. Other stacks rely on their own dependency checks (for example the Node presets check that every installed package has its files).
+A snapshot restart or a move to a new machine can leave build outputs partially written or pointing at paths that no longer exist. The Rust preset handles this: after a restart it removes Cargo units written close to the snapshot and units that reference a retired path, so Cargo rebuilds them instead of failing. The runner also drops compiler cache entries that a restore left unreadable. Other stacks rely on their own dependency checks: the Node presets check that every installed package has its files (the `bun` preset also its `bin` files, its declared dependencies, and top-level entries left over from an earlier install), and when the check fails they install again into an empty `node_modules`, because `bun install` and `pnpm install` leave a damaged one as it is.
 
 ## When a stop does not finish
 

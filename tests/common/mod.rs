@@ -5,6 +5,8 @@
 pub mod contract;
 #[cfg(unix)]
 pub mod e2e;
+#[cfg(unix)]
+pub mod member;
 pub mod runner;
 
 use std::io::{BufRead, BufReader, Read, Write};

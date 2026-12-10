@@ -81,7 +81,7 @@ The command runs in the sandbox's checkout, `/home/user/<project>` (or `[sandbox
 - **The project's environment.** Variables from `[run.env]` in `boatparty.toml` and its presets, for example `CARGO_HOME` from the `rust` preset or `VIRTUAL_ENV` from `python`.
 - **Your Git identity.** `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` and the committer equivalents come from your local `user.name` and `user.email`, so commits made on the sandbox are yours. Turn this off with `[run] git_identity = false`.
 - **Optionally, a GitHub token** for private dependencies, with `[run] github_token = true`. See [Git identity and GitHub access](/docs/github-access).
-- **A private RAM temporary directory.** With `[run] ram_tmp = true` (the default), `TMPDIR` points at a fresh directory in memory for each command, which keeps scratch files fast and off the disk. It is removed when the command ends.
+- **A private RAM temporary directory.** With `[run] ram_tmp = true` (the default), `TMPDIR` points at a fresh directory in memory for each command, which keeps scratch files fast and off the disk. It is removed when the command ends, unless a process the command left running (a daemon it started) still uses it: then it stays until that process ends, and a later command removes it.
 - **No standard input.** `run` does not forward your terminal's input, so interactive prompts see end-of-file. Use [`pipe`](#pipe-send-input-to-a-command) to feed input, or [`shell`](#shell-a-terminal-on-the-sandbox) for an interactive session.
 
 ## Dependency steps
@@ -90,6 +90,8 @@ Before your command, the runner checks the project's steps (most come from [pres
 
 - **Ensure steps** install dependencies when their inputs change. The `node` preset's `npm-install` step runs `npm ci` when `package-lock.json` or the Node.js version changes, or when `node_modules` is missing or incomplete.
 - **Setup steps** run once per boot of the sandbox's machine, for things like starting a service.
+
+An ensure step's `check` must pass once the step has run. When it still fails, the step runs once more as a repair (it sees `BOATPARTY_ENSURE_REPAIR=1`, as it does whenever it runs because its check failed), and if the check still fails after that the step fails with the check's output, so a broken install is reported instead of passing silently.
 
 You see them on stderr:
 
@@ -110,7 +112,7 @@ If a step fails, its output and exit code are reported, the run ends with the st
 | 130 | You pressed Ctrl-C (SIGINT). The remote command was stopped too |
 | 143 | boatparty received SIGTERM. The remote command was stopped too |
 
-Pressing Ctrl-C sends the cancellation to the sandbox, which stops the command's whole process group, so no stray build keeps running. If your connection drops instead, the command keeps running and boatparty reconnects; see [Reliability and recovery](/docs/reliability).
+Pressing Ctrl-C sends the cancellation to the sandbox, which stops the command's whole session, including process groups of their own it started, so no stray build keeps running. A daemon that left the session with `setsid` keeps running. If your connection drops instead, the command keeps running and boatparty reconnects; see [Reliability and recovery](/docs/reliability).
 
 After each run boatparty prints a one-line summary on stderr:
 

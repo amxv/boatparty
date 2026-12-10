@@ -68,15 +68,15 @@ boatparty takes a snapshot of your working tree into a private Git index (it nev
 
 Before the command, the runner applies your project's settings:
 
-- **Setup steps** (`[[setup]]`) run before the first command of each boot of the sandbox's machine (and again when the steps themselves change), unless their `check` passes.
-- **Ensure steps** (`[[ensure]]`) run when their inputs changed since they last succeeded, typically a lockfile. This is how `npm ci` or `cargo fetch` runs only when `package-lock.json` or `Cargo.lock` changes.
+- **Setup steps** (`[[setup]]`) run before the first command of each boot of the sandbox's machine (and again when the steps themselves change), unless their `check` passes. They never run while the machine is still restoring its files: they wait for the next command.
+- **Ensure steps** (`[[ensure]]`) run when their inputs changed since they last succeeded, typically a lockfile. This is how `npm ci` or `cargo fetch` runs only when `package-lock.json` or `Cargo.lock` changes. A step's `check` must pass after it runs, so a repair that changes nothing fails the step instead of passing silently.
 - **Environment variables** from `[run.env]` are exported, along with your Git identity and, if enabled, a GitHub token.
 
 Step output goes to stderr, so stdout still belongs only to your command. If a step fails, the run ends with that step's exit code and your command does not run. See [Presets and steps](/docs/presets).
 
 ### 5. Run the command
 
-The runner starts your command in its own process group, in the sandbox's checkout (`/home/user/<project>` by default). Output streams back to your terminal as it is produced. While the command runs, a background heartbeat keeps pushing the sandbox's auto-stop deadline forward, so a long build is never stopped halfway.
+The runner starts your command in its own session, in the sandbox's checkout (`/home/user/<project>` by default). Output streams back to your terminal as it is produced. While the command runs, a background heartbeat keeps pushing the sandbox's auto-stop deadline forward, so a long build is never stopped halfway.
 
 The command keeps running on the sandbox even if your SSH connection drops. boatparty reconnects for up to ten minutes and resumes the output from the last byte it received. If your client never comes back, the sandbox stops the command after ten minutes on its own.
 

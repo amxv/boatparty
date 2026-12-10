@@ -24,7 +24,7 @@ mode_detach() {
   IFS= read -r permit && [[ "$permit" == go ]] || { rm -rf "$job"; exit 98; }
   # One private pipe carries the credentials to the detached session.
   BOATPARTY_RUNNER_REPO="$repo" BOATPARTY_CHECKOUT_CHANGED="$CHECKOUT_CHANGED" \
-    perl -MPOSIX=:sys_wait_h,setsid -e '
+    perl -MPOSIX=:sys_wait_h,setsid -e "$session_pl"'
       use strict; use warnings;
       setsid() >= 0 or die;
       my ($dir, $nonce, $window) = splice(@ARGV, 0, 3);
@@ -40,15 +40,17 @@ mode_detach() {
         if (waitpid($pid, WNOHANG) == $pid) { last }
         if (!$cancel && (-e "$dir/cancel" || time - (stat "$dir/lease")[9] >= $window)) {
           $cancel = 1; $last = time;
-          kill("TERM", -$pid) || kill("TERM", $pid);
+          # The whole session: the runner, its command and process groups
+          # of their own the command started.
+          signal_session("TERM", $pid) || kill("TERM", $pid);
         }
-        if ($cancel && time - $last >= 3) { kill("KILL", -$pid) }
+        if ($cancel && time - $last >= 3) { signal_session("KILL", $pid) }
         select undef, undef, undef, 0.1;
       }
       if ($cancel) {
         # Descendants can ignore TERM after the session leader has exited.
-        for (1..30) { last unless kill(0, -$pid); select undef, undef, undef, 0.1 }
-        kill("KILL", -$pid);
+        for (1..30) { last unless signal_session(0, $pid); select undef, undef, undef, 0.1 }
+        signal_session("KILL", $pid);
         print STDERR "\n$nonce 143 - 0\n";
       }
       open(my $done, ">", "$dir/ended.tmp") or die;

@@ -14,7 +14,7 @@
 # The stream stays the liveness signal, as for `run`: after the input ends
 # the client keeps it open until the trailer, so end of file (the client
 # closed it, or died and its SSH channel closed) terminates the command's
-# process group at any point, whether or not the input had ended. Without
+# session at any point, whether or not the input had ended. Without
 # the framing, end of input and a dead client would look the same.
 #
 # The trailer has no tree and no patch: "\n<nonce> <exit-code> - 0\n".
@@ -85,7 +85,7 @@ mode_pipe() {
   mkfifo -m 600 "$fifo"
   exec 8<&0
   printf '\n%s!started\n' "$nonce" >&2
-  # A session of its own, so a cancel can signal the whole process group.
+  # A session of its own, so a cancel can signal the whole session.
   perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' bash -c "$command" <"$fifo" 8<&- 5>&- &
   pid=$!
   printf '%s\n' "$pid" >"$state/out/$nonce.pid"
@@ -98,7 +98,7 @@ mode_pipe() {
     wait "$decoder" 2>/dev/null || true
     decoder=""
     : >"$state/out/$nonce.cancelled"
-    kill_group "$pid"
+    kill_session "$pid"
   ) </dev/null >/dev/null 2>&1 &
   watcher=$!
   exec 8<&-

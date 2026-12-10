@@ -124,7 +124,7 @@ See [Sync and copy-back](/docs/sync-and-copy-back).
 | --- | --- | --- | --- |
 | `state_dir` | boolean | `false` | Set `state_dir = true` to create and export `BOATPARTY_STATE_DIR` for persistent scratch in steps, commands and shells |
 | `timeout_seconds` | positive integer | `3600` | Detached command deadline after preparation. Set `timeout_seconds = 7200` or pass `run --detach --timeout 7200` |
-| `ram_tmp` | bool | `true` | Give each command a private, in-memory `TMPDIR`, removed when it ends |
+| `ram_tmp` | bool | `true` | Give each command a private, in-memory `TMPDIR`, removed when it ends (or, when a process the command left running still uses it, once that process ends) |
 | `script` | string | unset (the `node`, `pnpm` and `bun` presets set it) | The script runner for `boatparty run NAME` when `[commands]` has no NAME, for example `"npm run"` |
 | `git_identity` | bool | `true` | Commands commit as the local `user.name` and `user.email` |
 | `github_token` | bool | `false` | Git in commands and steps reaches `github.com` over HTTPS with your token, served from memory for the command's lifetime only. See [Git identity and GitHub access](/docs/github-access) |
@@ -147,7 +147,7 @@ Names must be valid environment variable names, and names starting with `BOATPAR
 
 ## [[setup]]
 
-Steps that prepare a machine, run before the first command after each boot of the sandbox's machine (a create, or a resume onto a new machine), and again when the steps themselves change.
+Steps that prepare a machine, run before the first command after each boot of the sandbox's machine (a create, or a resume onto a new machine), and again when the steps themselves change. They never run while the machine is still restoring its files (or while its package database does not read whole); they wait for the next command.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
@@ -169,13 +169,13 @@ Steps that keep dependencies current, run before a command when their inputs cha
 | `requires` | list of strings | Skip the whole step (including `key_command`) unless at least one of these files exists |
 | `key_files` | list of strings | Files whose content forms the step's key, typically lockfiles |
 | `key_command` | string | A shell command whose output is added to the key, typically a tool version (`node --version`) |
-| `check` | string | A shell command; when it fails, the step runs even if the key did not change |
+| `check` | string | A shell command; when it fails, the step runs even if the key did not change. It must pass once the step has run |
 | `run` | string | Required. The shell commands to run |
 | `before` / `after` | string | Unset by default. Add `before = "pnpm-install"` or `after = "tools"` to order enabled steps in this section. Missing names and cycles fail validation |
 | `timeout_seconds` | positive integer | Defaults to 600. Set `timeout_seconds = 1800` for a long installation |
 | `enabled` | bool | `false` switches off a step an earlier layer defined |
 
-An ensure step runs when its key changed since it last succeeded, or when its `check` fails. On the very first run, a passing `check` records the key and skips the step. See [Presets and steps](/docs/presets#steps).
+An ensure step runs when its key changed since it last succeeded, or when its `check` fails. On the very first run, a passing `check` records the key and skips the step. After the step runs, its `check` must pass: when it still fails, the step runs once more as a repair, and if the check still fails the step fails with the check's output. The run sees `BOATPARTY_ENSURE_REPAIR=1` when it runs because its check failed (`0` otherwise), so it can start from scratch only then. See [Presets and steps](/docs/presets#steps).
 
 ## [[service]]
 

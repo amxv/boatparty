@@ -299,6 +299,41 @@ fn abandoned_run_kills_even_a_child_that_ignores_term() {
     assert_eq!(fs::metadata(pulse).unwrap().len(), length);
 }
 
+/// The supervisor stops the run's whole session, including a process group
+/// of its own the command started. Linux only: the session is read from
+/// /proc.
+#[test]
+#[cfg(target_os = "linux")]
+fn abandoned_run_kills_a_process_group_the_command_started() {
+    let setup = E2e::new("reattach-session");
+    let boat = setup.boat();
+    setup.start(&boat);
+    let pulse = setup.root.path().join("pulse");
+    let line = format!(
+        "perl -e 'setpgrp(0, 0); $SIG{{TERM}} = \"IGNORE\"; while (1) {{ open(my $f, \">>\", \"{}\"); print $f \".\"; close $f; select undef, undef, undef, 0.1 }}' & wait",
+        pulse.display()
+    );
+    let jobs = setup.root.path().join("jobs");
+    let mut client = setup
+        .spawn_cmd(&boat)
+        .env("FAKE_SSH_CHECK", "0")
+        .env("BOATPARTY_RUNNER_JOBS", &jobs)
+        .env("BOATPARTY_RUNNER_REATTACH_SECS", "2")
+        .args(["run", "--sh", &line])
+        .spawn()
+        .unwrap();
+    assert!(eventually(|| pulse.exists()));
+    client.kill().unwrap();
+    client.wait().unwrap();
+    assert!(eventually(|| fs::read_dir(&jobs)
+        .unwrap()
+        .flatten()
+        .any(|j| j.path().join("ended").exists())));
+    let length = fs::metadata(&pulse).unwrap().len();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(fs::metadata(pulse).unwrap().len(), length);
+}
+
 #[test]
 fn sigterm_cancels_a_detached_run_before_its_lease_expires() {
     let setup = E2e::new("reattach-cancel");

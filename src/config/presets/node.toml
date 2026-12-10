@@ -11,7 +11,9 @@ script = "npm run"
 
 [[ensure]]
 # Install node_modules when the lockfile or Node.js changes, or when a
-# restore left packages without their files.
+# restore left packages without their files. `npm ci` always starts from
+# an empty node_modules; without a lockfile a repair (the check failed)
+# empties it first.
 name = "npm-install"
 requires = ["package.json"]
 key_files = ["package-lock.json", "npm-shrinkwrap.json"]
@@ -23,7 +25,10 @@ test -d node_modules && perl -e '
   exit((grep { !-f "$_/package.json" } @packages) ? 1 : 0);
 '
 '''
-run = "if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi"
+run = '''
+if [ "${BOATPARTY_ENSURE_REPAIR:-0}" = 1 ]; then rm -rf node_modules; fi
+if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi
+'''
 
 [base]
 warm = '''

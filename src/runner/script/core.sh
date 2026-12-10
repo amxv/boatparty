@@ -41,13 +41,15 @@
 # A client commits offsets after whole frames, preserves the stderr frame
 # parser between connections, renews the lease with H, and cancels with C
 # (or cancel-run <nonce>). EOF detaches. After 10 minutes without renewal
-# the supervisor stops the group. Exit 98 means this job cannot be recovered.
+# the supervisor stops the command's session. Exit 98 means this job cannot be recovered.
 # attached-run (builder), serve and pipe retain their stdin EOF watchers.
 #
 # Tests run this script locally: BOATPARTY_RUNNER_REPO and
 # BOATPARTY_RUNNER_STATE replace the checkout and state directories;
 # BOATPARTY_RUNNER_SHM (the RAM directory), BOATPARTY_RUNNER_BOOT_ID and
-# BOATPARTY_RUNNER_HYDRATING (1 or 0) stand in for the machine's.
+# BOATPARTY_RUNNER_HYDRATING (1 or 0) and BOATPARTY_RUNNER_HOME (the home
+# directory whose root-owned files go back to the user) stand in for the
+# machine's.
 #
 # History: in "head" mode the client sends HEAD's commit and complete tree
 # but none of its parents, and the checkout records HEAD as a shallow
@@ -118,6 +120,42 @@ cleanup_tree() {
 }
 
 unlock_checkout() { exec 9>&-; }
+
+# Perl that signals a command's whole session: every process whose session
+# or process group is the command's leader pid, including process groups of
+# their own that the command started (an app's sidecars, a shell with job
+# control). A process that calls setsid leaves the session on purpose, as a
+# daemon does, and is left alone. Linux names sessions in /proc; without it
+# (macOS, where the tests also run) only the process group is signalled.
+# signal_session(signal, leader) is true while such a process exists; signal
+# 0 only looks. It never signals its own session.
+# shellcheck disable=SC2016 # Perl, expanded by perl
+session_pl='
+sub signal_session {
+  my ($signal, $sid) = @_;
+  return 0 unless $sid =~ /^[0-9]+$/ && $sid > 1;
+  my @pids;
+  if (opendir(my $proc, "/proc") && -r "/proc/self/stat") {
+    my $own = "";
+    if (open(my $self, "<", "/proc/self/stat")) { (my $line = <$self>) =~ /^.*\)\s+\S+\s+\d+\s+\d+\s+(\d+)/; $own = $1 // "" }
+    return 0 if $own eq $sid;
+    for my $pid (grep { /^[0-9]+$/ } readdir $proc) {
+      open(my $stat, "<", "/proc/$pid/stat") or next;
+      my $line = <$stat>;
+      next unless defined $line && $line =~ /^.*\)\s+(\S+)\s+\d+\s+(\d+)\s+(\d+)/;
+      push @pids, $pid if $1 ne "Z" && $pid != $$ && ($2 == $sid || $3 == $sid);
+    }
+    kill($signal, @pids) if @pids && $signal ne "0";
+    return scalar @pids;
+  }
+  return kill($signal, -$sid);
+}
+'
+
+# signal_session <signal> <leader>: see session_pl.
+signal_session() {
+  perl -e "$session_pl"' exit(signal_session(@ARGV) ? 0 : 1)' "$1" "$2"
+}
 
 needfull() {
   printf '\n%s needfull\n' "$1" >&2
