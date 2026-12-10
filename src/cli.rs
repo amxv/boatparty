@@ -691,6 +691,12 @@ pub struct StopArgs {
     /// Also wait until the sandbox has stopped.
     #[arg(long)]
     pub wait: bool,
+
+    /// Stop it even if its disk cannot be saved: it keeps its last completed
+    /// snapshot, and everything written on it after that is lost. For a stop
+    /// that does not finish; `status` reports one.
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Debug, Args)]

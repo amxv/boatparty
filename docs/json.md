@@ -165,7 +165,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
 
 ### pool
 
-`boatparty pool [--refresh] [--project NAME]`. Members' `stopping_since` and `forced_stop` are as in `status`. `changes` is `null` without `--refresh`; with it, what reconciliation did (`freed` holds `[member, workspace]` pairs). `untracked` lists sandboxes with the project's label but no record. `provider_error` says why the provider's states are missing (members' `state` is then `unknown`).
+`boatparty pool [--refresh] [--project NAME]`. Members' `stopping_since` and `stuck_stop` are as in `status`. `changes` is `null` without `--refresh`; with it, what reconciliation did (`freed` holds `[member, workspace]` pairs). `untracked` lists sandboxes with the project's label but no record. `provider_error` says why the provider's states are missing (members' `state` is then `unknown`).
 
 <!-- shape: pool -->
 ```json
@@ -195,7 +195,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
           "last_run": { "at": "2026-11-15T08:12:12Z", "kind": "run", "command": "cargo test", "exit_code": 0, "seconds": 5.2 },
           "broken": null,
           "stopping_since": null,
-          "forced_stop": { "at": "2026-12-04T10:15:00Z", "reason": "it has been stopping for 15 minutes", "snapshot_at": "2026-12-04T09:40:00Z" }
+          "stuck_stop": { "since": "2026-12-04T10:00:00Z", "reason": "it has been stopping for 16 minutes", "snapshot_at": "2026-12-04T09:40:00Z", "force_command": "boatparty stop --force bp-app-1" }
         }
       ],
       "untracked": [ { "id": "bx_34567890", "name": "bp-app-2", "state": "stopped" } ],
@@ -348,7 +348,7 @@ Provider figures first (`starts` per window, `sandboxes` running against the acc
 
 Each published forward has a `kind` of `serve` or `forward`. A lease has a nullable `service` field. A serve records its claimed sandbox ports, local forwards, and whether its command has started.
 
-One entry per member of this project. `state` is `starting`, `running`, `stopping`, `stopped`, `error`, `gone`, `pending` (create not answered yet) or `unknown`; `hydration` is `complete`, `in_progress` or `unknown`. `ssh` gives what scripts need to reach a member with plain `ssh -F <config> <host_alias>`. `broken` gives the reason for pending recovery. `health` and `health_reason` are the provider's last observations. A degraded tunnel permits direct SSH. After a forced restart, `restarted_from` is the Unix timestamp in seconds of the recovered snapshot. Writes made after that snapshot may have been lost. Otherwise this field is `null`. `stop` is the provider's last requested stop of the sandbox (`status` is `pending`, `failing`, `completed`, `superseded`, `failed` or `unknown`; `error` says why its saves fail; `forced` is true once a forced stop was accepted), or `null`. `stopping_since` is when boatparty first saw the current stop still in progress, or `null`. `forced_stop` describes a stop boatparty forced because it did not finish: when, why, and when the snapshot the sandbox kept was saved (`snapshot_at`, `null` when the provider did not say). Writes after that snapshot are lost. It is cleared when the member next comes up. `base` summarizes the project's base snapshot.
+One entry per member of this project. `state` is `starting`, `running`, `stopping`, `stopped`, `error`, `gone`, `pending` (create not answered yet) or `unknown`; `hydration` is `complete`, `in_progress` or `unknown`. `ssh` gives what scripts need to reach a member with plain `ssh -F <config> <host_alias>`. `broken` gives the reason for pending recovery. `health` and `health_reason` are the provider's last observations. A degraded tunnel permits direct SSH. After a forced restart, `restarted_from` is the Unix timestamp in seconds of the recovered snapshot. Writes made after that snapshot may have been lost. Otherwise this field is `null`. `stop` is the provider's last requested stop of the sandbox (`status` is `pending`, `failing`, `completed`, `superseded`, `failed` or `unknown`; `error` says why its saves fail; `forced` is true once a forced stop was accepted), or `null`. `stopping_since` is when boatparty first saw the current stop still in progress, or `null`. `stuck_stop` is set when that stop is stuck (in progress for 15 minutes, 10 for the builder): `since`, `reason`, `snapshot_at` (when the last completed snapshot was saved, `null` when the provider did not say; writes after it are at risk) and `force_command`, the command that forces the stop and discards those writes (`null` for the builder, which the next `base build` replaces). boatparty never forces a member's stop by itself. Otherwise `null`. `base` summarizes the project's base snapshot.
 
 <!-- shape: status -->
 ```json
@@ -388,7 +388,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
       "broken": null,
       "stop": { "status": "failing", "error": "snapshot upload failed", "forced": false },
       "stopping_since": "2026-12-04T10:00:00Z",
-      "forced_stop": { "at": "2026-12-04T10:15:00Z", "reason": "it has been stopping for 15 minutes", "snapshot_at": "2026-12-04T09:40:00Z" }
+      "stuck_stop": { "since": "2026-12-04T10:00:00Z", "reason": "it has been stopping for 16 minutes", "snapshot_at": "2026-12-04T09:40:00Z", "force_command": "boatparty stop --force bp-app-1" }
     }
   ],
   "untracked": [ { "id": "bx_34567890", "name": "bp-app-2", "state": "stopped" } ],
@@ -443,7 +443,7 @@ One entry per member of this project. `state` is `starting`, `running`, `stoppin
     "broken": null,
     "stop": { "status": "failing", "error": "snapshot upload failed", "forced": false },
     "stopping_since": "2026-12-04T10:00:00Z",
-    "forced_stop": { "at": "2026-12-04T10:15:00Z", "reason": "it has been stopping for 15 minutes", "snapshot_at": "2026-12-04T09:40:00Z" },
+    "stuck_stop": { "since": "2026-12-04T10:00:00Z", "reason": "it has been stopping for 16 minutes", "snapshot_at": "2026-12-04T09:40:00Z", "force_command": "boatparty stop --force bp-app-1" },
     "created": false,
     "resumed": true,
     "reclaimed": false,
@@ -773,7 +773,7 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
 
 ### stop
 
-`member` is a `status` member as of the stop request (with `--wait`, once stopped). `stop_requested` is false when it was already stopping or stopped.
+`member` is a `status` member as of the stop request (with `--wait`, once stopped). `stop_requested` is false when it was already stopping or stopped (with `--force`, only when already stopped). `forced` is true when `--force` forced the stop, which keeps only the last completed snapshot.
 
 <!-- shape: stop -->
 ```json
@@ -781,6 +781,7 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
   "ok": true,
   "project": "app",
   "stop_requested": true,
+  "forced": false,
   "member": {
     "name": "bp-app-1",
     "id": "bx_23456789",
@@ -803,7 +804,7 @@ The signed URL grants access to the streamed desktop. `opened` records whether `
     "broken": null,
     "stop": { "status": "failing", "error": "snapshot upload failed", "forced": false },
     "stopping_since": "2026-12-04T10:00:00Z",
-    "forced_stop": { "at": "2026-12-04T10:15:00Z", "reason": "it has been stopping for 15 minutes", "snapshot_at": "2026-12-04T09:40:00Z" }
+    "stuck_stop": { "since": "2026-12-04T10:00:00Z", "reason": "it has been stopping for 16 minutes", "snapshot_at": "2026-12-04T09:40:00Z", "force_command": "boatparty stop --force bp-app-1" }
   }
 }
 ```

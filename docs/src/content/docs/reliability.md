@@ -120,20 +120,24 @@ A snapshot restart or a move to a new machine can leave build outputs partially 
 
 ## When a stop does not finish
 
-boat saves a sandbox's disk before every stop, including its idle auto-stop. When those saves keep failing, the stop does not finish. A gg-desktop builder stayed `stopping`, and billed, for two days that way. boatparty bounds the wait:
+boat saves a sandbox's disk before every stop, including its idle auto-stop. When those saves keep failing, the stop does not finish. A gg-desktop builder stayed `stopping` for two days that way. boat's documentation now says it pauses billing while it refuses a stop, keeps retrying the save, and forces the stop itself after three days of failed saves. A forced stop keeps the sandbox's last completed snapshot and **discards everything written on it after that snapshot**, so boatparty never forces a pool or gate member's stop by itself:
 
 - A command that needs the sandbox first resumes it. A resume ends a stop that is still in progress and keeps everything on the disk, so nothing is lost when boat can take the machine back.
-- When boat refuses that resume, or when `boatparty status` or `boatparty pool` looks at a sandbox that has been stopping for 15 minutes (counted from boat's stop request, or from when boatparty first saw it stopping), boatparty forces the stop:
+- When boat keeps refusing that resume, the command fails with `stop_timeout` instead of forcing the stop:
 
   ```text
-  boatparty: bp-app-1 (bx_23456789) is stuck stopping: it has been stopping for 16 minutes and the provider's save of its disk keeps failing (snapshot upload failed); forcing it to stop. It keeps its last completed snapshot (saved 2026-12-04T09:40:00Z): anything written on it after that is lost
+  boatparty: error: bp-app-1 (bx_23456789) cannot start: its stop does not finish (it has been stopping for 16 minutes and the provider's save of its disk keeps failing (snapshot upload failed)) and boat refuses to resume it. boatparty does not force the stop, which would discard what was written on it after its last completed snapshot (saved 2026-12-04T09:40:00Z); wait for boat to finish the stop, or run `boatparty stop --force bp-app-1` to force it and discard those writes
   ```
 
-  A forced stop keeps the sandbox's last completed snapshot and **discards everything written on it after that snapshot**. Your working tree is safe on your computer; output or files that only existed on the sandbox may be gone. The next command on the member says so again, and `status` shows it under `forced_stop` until then.
-- `boatparty stop --wait` never forces: after 10 minutes it fails with `stop_timeout` and says what boat reports.
-- A base build forces its builder after 10 minutes and replaces it next time; see [Bases](/docs/bases#when-the-builder-cannot-stop).
+- `boatparty status` and `boatparty pool` report a member that has been stopping for 15 minutes (counted from boat's stop request, or from when boatparty first saw it stopping) as stuck, with the writes at risk and the command that forces it:
 
-Nothing runs between your commands, so a member stuck stopping is forced only when boatparty next looks at it. boat's own documentation says it pauses billing while a stop is refused, retries the save, and forces the stop itself after three days of failed saves.
+  ```text
+    stop stuck: it has been stopping for 16 minutes and the provider's save of its disk keeps failing (snapshot upload failed). Writes since its last completed snapshot (saved 2026-12-04T09:40:00Z) are at risk; wait for boat to finish the stop, or run `boatparty stop --force bp-app-1` to force it and discard those writes
+  ```
+
+- `boatparty stop --force` forces the stop on purpose. Before you run it, copy anything you need that was written only on the sandbox; your working tree on your computer is safe either way.
+- `boatparty stop --wait` never forces: after 10 minutes it fails with `stop_timeout` and says what boat reports.
+- A base build is different: a stuck builder blocks the next build and holds only an unsaved warm-up, so `base build` forces its builder's stop after 10 minutes and replaces the builder next time; see [Bases](/docs/bases#when-the-builder-cannot-stop).
 
 ## When boat's tunnel is degraded
 
@@ -165,6 +169,6 @@ Run summaries also report time spent waiting in the start queue and waiting for 
 | `SSH disconnected; reconnecting` | Your connection dropped; the command is still running | Nothing; wait |
 | `restoring: ... entries` | The sandbox moved to a new machine and is restoring | Nothing; the first command after a move is slow |
 | `is stuck ... force-stopping` or `is broken ... deleting it` | The recovery ladder is fixing a stuck sandbox | Nothing; rerun anything that depended on very recent writes on the sandbox |
-| `is stuck stopping ... forcing it to stop` | boat could not save the disk, so the stop never finished | Check that nothing you need was written on the sandbox only; rerun |
+| `stop stuck: ...` or `cannot start: its stop does not finish` | boat cannot save the disk, so the stop never finishes | Wait, or copy what you need from the sandbox and run `boatparty stop --force NAME` |
 | Exit 125 with `command lost` | The result is unknown | Check for side effects, then rerun |
 | Exit 125, anything else | boatparty or the sandbox failed | Retry once; if it fails again, see [Troubleshooting](/docs/troubleshooting) |

@@ -140,9 +140,9 @@ fn show(ctx: &Context, args: &PoolArgs) -> Result<u8, AppError> {
             },
             None => view.provider_error = Some("no API key is stored".to_string()),
         }
-        if let (Some(provider), Some(listed)) = (provider.as_deref(), view.listed.as_deref()) {
-            // A stop stuck past its limit is forced here, saying what that costs.
-            crate::pool::stuck::sweep(&store, provider, ctx.out, &view.name, listed)?;
+        if let Some(listed) = view.listed.as_deref() {
+            // Remember when each stop was first seen, so a stuck one is reported.
+            crate::pool::stuck::observe(&store, &view.name, listed)?;
         }
         let state = store.load()?;
         let project = state.project(&view.name);
@@ -256,6 +256,15 @@ fn state_word(member: &Member, states: &BTreeMap<String, SandboxState>, listed: 
     }
 }
 
+/// The member's sandbox in the provider listing, when there is one.
+fn listed_sandbox<'a>(view: &'a ProjectView, member: &Member) -> Option<&'a Sandbox> {
+    let id = member.id.as_deref()?;
+    view.listed
+        .iter()
+        .flatten()
+        .find(|sandbox| sandbox.id == id)
+}
+
 fn untracked(view: &ProjectView) -> Vec<&Sandbox> {
     let known: BTreeSet<&str> = view
         .members
@@ -274,7 +283,9 @@ fn member_json(
     state: String,
     warning: Option<&String>,
     current_base: Option<u64>,
+    sandbox: Option<&Sandbox>,
 ) -> Value {
+    let stuck_stop = super::status::stuck_json(member, sandbox);
     json!({
         "name": member.name,
         "id": member.id,
@@ -300,7 +311,7 @@ fn member_json(
         "last_run": member.last_run,
         "broken": member.broken.as_ref().map(|broken| broken.reason.clone()),
         "stopping_since": member.recovery.stopping_since.map(crate::runs::rfc3339),
-        "forced_stop": member.recovery.forced_stop.as_ref().map(super::status::forced_json),
+        "stuck_stop": stuck_stop,
     })
 }
 
@@ -311,7 +322,7 @@ fn project_json(view: &ProjectView) -> Value {
         "max_sandboxes": view.limits.max_sandboxes,
         "steal_after_minutes": view.limits.steal_after_minutes,
         "members": view.members.iter()
-            .map(|member| member_json(member, state_word(member, &states, view.listed.is_some()),view.warnings.get(&member.name),view.current_base))
+            .map(|member| member_json(member, state_word(member, &states, view.listed.is_some()),view.warnings.get(&member.name),view.current_base, listed_sandbox(view, member)))
             .collect::<Vec<_>>(),
         "untracked": untracked(view).iter().map(|sandbox| json!({
             "id": sandbox.id,
@@ -383,6 +394,9 @@ fn render(ctx: &Context, view: &ProjectView, now: u64) {
         }
         line.push_str(&format!("  used {}", ago(member.last_used_at, now)));
         ctx.out.text(line);
+        if let Some(line) = super::status::stuck_line(member, listed_sandbox(view, member)) {
+            ctx.out.text(line);
+        }
         for row in super::services::observed(member) {
             ctx.out.text(super::services::summary(&row));
         }

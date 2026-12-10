@@ -2,12 +2,13 @@
 //!
 //! boat saves a sandbox's disk before every stop. When those saves keep
 //! failing, the stop does not finish: a gg-desktop builder stayed
-//! `stopping`, and billed, for two days (docs/boat-facts.md). boatparty
-//! bounds that wait. A stop still in progress past the limit is forced:
-//! the sandbox keeps its last completed snapshot and loses what was written
-//! after it, and the message says so. [`check`] and
-//! [`builder_replacement`] are the pure decisions; [`force`] and
-//! [`sweep`] apply them.
+//! `stopping`, and billed, for two days (docs/boat-facts.md). A stop still
+//! in progress past its limit is stuck. `base build` forces its builder's
+//! stuck stop and replaces the builder; a pool or gate member's is only
+//! reported (`status`, `pool`, a bring-up that needs it), because forcing
+//! discards what was written after the last completed snapshot and boat
+//! pauses billing while a stop is refused. `stop --force` forces one on
+//! purpose. [`check`] and [`builder_replacement`] are the pure decisions.
 
 use std::time::Duration;
 
@@ -15,14 +16,13 @@ use super::wait;
 use crate::error::AppError;
 use crate::output::Output;
 use crate::provider::{Provider, Sandbox, SandboxState, StopStatus};
-use crate::state::{ForcedStop, Member, Role, Store};
+use crate::state::{Member, Role, Store};
 use crate::system;
 
 /// Overrides both limits below (seconds), for tests and tuning.
 pub const STUCK_STOP_ENV: &str = "BOATPARTY_STUCK_STOP_SECONDS";
-/// A pool or gate member still stopping after this long is force-stopped.
-/// Longer than the builder's: forcing a member can lose its work, and idle
-/// stops have taken nearly ten minutes.
+/// A pool or gate member still stopping after this long is reported stuck.
+/// Longer than the builder's: idle stops have taken nearly ten minutes.
 pub const MEMBER_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// `base build` gives its builder's stop this long; forcing a builder
 /// loses only its unsaved warm-up.
@@ -53,7 +53,7 @@ pub enum StopCheck {
     /// A forced stop is in progress; there is nothing more to do.
     Forcing { since: u64 },
     /// Past the limit, or the provider gave up on a stop the caller asked
-    /// for: force it.
+    /// for.
     Stuck { since: u64, reason: String },
 }
 
@@ -161,107 +161,77 @@ pub fn builder_replacement(
     }
 }
 
-/// Force-stop a member whose stop is stuck, record it, and say what that
-/// costs. A builder is also marked for replacement.
+/// Force a stop, saying what that costs: the sandbox keeps its last
+/// completed snapshot and loses what was written after it. Only a builder's
+/// stuck stop (`base build`) and `stop --force` call this: boatparty never
+/// forces a member's stop by itself.
 pub fn force(
-    store: &Store,
     provider: &dyn Provider,
     out: Output,
-    project: &str,
-    member: &Member,
+    name: &str,
     sandbox: &Sandbox,
-    reason: &str,
+    why: &str,
 ) -> Result<(), AppError> {
     let id = sandbox.id.as_str();
-    let kept = sandbox
-        .snapshot_seconds
-        .map(|seconds| format!(" (saved {})", crate::runs::rfc3339(seconds * 1000)))
-        .unwrap_or_default();
     out.note(format_args!(
-        "{} ({id}) is stuck stopping: {reason}; forcing it to stop. It keeps its last \
-         completed snapshot{kept}: anything written on it after that is lost",
-        member.name
+        "{name} ({id}) {why}; forcing it to stop. It keeps its last completed snapshot{}: \
+         anything written on it after that is lost",
+        kept(sandbox)
     ));
     wait::retry(Duration::from_secs(60), wait::transient, || {
         provider.force_stop(id)
     })?;
-    let forced = ForcedStop {
-        at: system::now_ms(),
-        reason: reason.to_string(),
-        snapshot_seconds: sandbox.snapshot_seconds,
-    };
-    store.update(|state| {
-        if let Some(slot) = state
-            .project_mut(project)
-            .members
-            .iter_mut()
-            .find(|m| m.create_key == member.create_key && m.id.as_deref() == Some(id))
-        {
-            slot.recovery.forced_stop = Some(forced.clone());
-            if slot.role == Role::Builder && slot.recovery.replace.is_none() {
-                slot.recovery.replace = Some(format!("its stop had to be forced: {reason}"));
-            }
-        }
-        Ok(())
-    })
+    Ok(())
 }
 
-/// boatparty forced this member's stop moments ago: wait for that force
-/// rather than repeat it (a listing may not say that a force is running).
-pub fn recently_forced(member: &Member, now: u64) -> bool {
-    member
-        .recovery
-        .forced_stop
-        .as_ref()
-        .is_some_and(|forced| now.saturating_sub(forced.at) < 5 * 60_000)
+/// ` (saved <time>)` for the sandbox's last completed snapshot, when the
+/// provider says.
+pub fn kept(sandbox: &Sandbox) -> String {
+    sandbox
+        .snapshot_seconds
+        .map(|seconds| format!(" (saved {})", crate::runs::rfc3339(seconds * 1000)))
+        .unwrap_or_default()
+}
+
+/// What to do about a member whose stop is stuck: force it on purpose, or,
+/// for the builder, let the next build replace it.
+pub fn advice(member: &Member) -> String {
+    if member.role == Role::Builder {
+        "the next `boatparty base build` replaces it".to_string()
+    } else {
+        format!(
+            "wait for boat to finish the stop, or run `boatparty stop --force {}` to force it \
+             and discard those writes",
+            member.name
+        )
+    }
 }
 
 /// Record when each member of `project` in `listed` was first seen
-/// stopping, and force-stop those stuck past their limit, unless another
-/// live process is bringing one up (it decides). Returns the names forced.
-/// A failed force is reported and left to the next look.
-pub fn sweep(
-    store: &Store,
-    provider: &dyn Provider,
-    out: Output,
-    project: &str,
-    listed: &[Sandbox],
-) -> Result<Vec<String>, AppError> {
-    let members = store
-        .load()?
-        .project(project)
-        .map(|pool| pool.members.clone())
-        .unwrap_or_default();
+/// stopping (or forget it once it is not). Never forces anything: `status`
+/// and `pool` report a stuck stop from the record and the listing.
+pub fn observe(store: &Store, project: &str, listed: &[Sandbox]) -> Result<(), AppError> {
     let now = system::now_ms();
-    let mut forced = Vec::new();
-    for member in &members {
-        let Some(sandbox) = member
-            .id
-            .as_deref()
-            .and_then(|id| listed.iter().find(|s| s.id == id))
-        else {
-            continue;
-        };
-        let seen = member.recovery.stopping_since;
-        let look = check(sandbox, seen, now, limit(member.role), false);
-        if look.since() != seen {
-            record_since(store, project, member, look.since())?;
+    store.update(|state| {
+        for member in &mut state.project_mut(project).members {
+            let Some(sandbox) = member
+                .id
+                .as_deref()
+                .and_then(|id| listed.iter().find(|s| s.id == id))
+            else {
+                continue;
+            };
+            let look = check(
+                sandbox,
+                member.recovery.stopping_since,
+                now,
+                limit(member.role),
+                false,
+            );
+            member.recovery.stopping_since = look.since();
         }
-        if let StopCheck::Stuck { reason, .. } = &look
-            && !member.bring_up_claimed_by_other()
-            && !recently_forced(member, now)
-        {
-            match force(store, provider, out, project, member, sandbox, reason) {
-                Ok(()) => forced.push(member.name.clone()),
-                Err(error) => out.note(format_args!(
-                    "could not force {} to stop: {error}; it is tried again the next time \
-                     boatparty looks at it",
-                    member.name
-                )),
-            }
-        }
-    }
-    Ok(forced)
+        Ok(())
+    })
 }
 
 /// Set (or clear) when the member's current stop was first seen.

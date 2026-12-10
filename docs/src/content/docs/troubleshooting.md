@@ -110,10 +110,10 @@ boatparty's recovery ladder fixed a stuck sandbox. Your working tree is safe (it
 ### A sandbox is stuck stopping
 
 ```text
-boatparty: bp-app-1 (bx_23456789) is stuck stopping: it has been stopping for 16 minutes and the provider's save of its disk keeps failing (snapshot upload failed); forcing it to stop. It keeps its last completed snapshot: anything written on it after that is lost
+boatparty: error: bp-app-1 (bx_23456789) cannot start: its stop does not finish (it has been stopping for 16 minutes and the provider's save of its disk keeps failing (snapshot upload failed)) and boat refuses to resume it. ...
 ```
 
-boat could not save the sandbox's disk, so its stop never finished, and boatparty forced it. Files written only on the sandbox after its last completed snapshot are gone; your working tree is safe. Rerun the command. If it keeps happening on one sandbox, delete it with `boatparty rm` and tell boat support. For the builder, `base build` fails with `stop_timeout` and the next build replaces it; see [Reliability](/docs/reliability#when-a-stop-does-not-finish).
+boat cannot save the sandbox's disk, so its stop never finishes; `status` shows the same as `stop stuck:`. boatparty does not force the stop by itself, because a forced stop keeps only the last completed snapshot and discards what was written on the sandbox after it. Wait for boat to finish the stop and rerun, or, once nothing you need lives only on the sandbox, force it with `boatparty stop --force bp-app-1` and rerun. If it keeps happening on one sandbox, delete it with `boatparty rm` and tell boat support. For the builder, `base build` fails with `stop_timeout` and the next build replaces it; see [Reliability](/docs/reliability#when-a-stop-does-not-finish).
 
 ### Tests are slower or flakier than locally
 

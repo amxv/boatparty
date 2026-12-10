@@ -2,7 +2,9 @@
 //!
 //! A member whose restored files are still arriving is never stopped: stop
 //! waits until the provider says hydration is complete. An unknown hydration
-//! counts as incomplete.
+//! counts as incomplete. `--force` stops it at once, keeping only its last
+//! completed snapshot: the way out of a stop that does not finish, which
+//! boatparty never forces for a member by itself.
 
 use std::time::Duration;
 
@@ -41,7 +43,7 @@ pub fn run(ctx: &Context, args: &StopArgs) -> Result<u8, AppError> {
     let hydration = Deadline::after(HYDRATION_TIMEOUT);
     let mut said_waiting = false;
     let mut sandbox = get(provider, &id)?;
-    let requested = loop {
+    let requested = if args.force {
         match sandbox.state {
             SandboxState::Gone => {
                 return Err(AppError::new(
@@ -53,42 +55,69 @@ pub fn run(ctx: &Context, args: &StopArgs) -> Result<u8, AppError> {
                     member.name
                 )));
             }
-            SandboxState::Error => {
-                return Err(AppError::new(
-                    "member_failed",
-                    format!("{} ({id}) is in the error state", member.name),
-                )
-                .with_hint(format!("delete it with `boatparty rm {}`", member.name)));
-            }
-            SandboxState::Stopped | SandboxState::Stopping => break false,
-            SandboxState::Running if sandbox.hydration.is_complete() => {
+            SandboxState::Stopped => false,
+            state => {
                 SshTarget::for_sandbox(&ctx.paths, &id).close_master();
-                wait::retry(Duration::from_secs(60), wait::transient, || {
-                    provider.stop(&id)
-                })?;
-                break true;
+                stuck::force(
+                    provider,
+                    ctx.out,
+                    &member.name,
+                    &sandbox,
+                    &format!("is {state}"),
+                )?;
+                true
             }
-            SandboxState::Running | SandboxState::Starting => {
-                if !said_waiting {
-                    ctx.out.note(format_args!(
-                        "waiting for {} to {} before stopping it",
-                        member.name,
-                        waiting_for(&sandbox)
-                    ));
-                    said_waiting = true;
-                }
-                if !hydration.tick() {
+        }
+    } else {
+        loop {
+            match sandbox.state {
+                SandboxState::Gone => {
                     return Err(AppError::new(
-                        "hydration_timeout",
-                        format!(
-                            "{} ({id}) did not report its files complete within {} minutes; \
-                             not stopping it",
-                            member.name,
-                            HYDRATION_TIMEOUT.as_secs() / 60
-                        ),
-                    ));
+                        "not_found",
+                        format!("{} ({id}) no longer exists at the provider", member.name),
+                    )
+                    .with_hint(format!(
+                        "drop the record with `boatparty rm {}`",
+                        member.name
+                    )));
                 }
-                sandbox = get(provider, &id)?;
+                SandboxState::Error => {
+                    return Err(AppError::new(
+                        "member_failed",
+                        format!("{} ({id}) is in the error state", member.name),
+                    )
+                    .with_hint(format!("delete it with `boatparty rm {}`", member.name)));
+                }
+                SandboxState::Stopped | SandboxState::Stopping => break false,
+                SandboxState::Running if sandbox.hydration.is_complete() => {
+                    SshTarget::for_sandbox(&ctx.paths, &id).close_master();
+                    wait::retry(Duration::from_secs(60), wait::transient, || {
+                        provider.stop(&id)
+                    })?;
+                    break true;
+                }
+                SandboxState::Running | SandboxState::Starting => {
+                    if !said_waiting {
+                        ctx.out.note(format_args!(
+                            "waiting for {} to {} before stopping it",
+                            member.name,
+                            waiting_for(&sandbox)
+                        ));
+                        said_waiting = true;
+                    }
+                    if !hydration.tick() {
+                        return Err(AppError::new(
+                            "hydration_timeout",
+                            format!(
+                                "{} ({id}) did not report its files complete within {} minutes; \
+                             not stopping it",
+                                member.name,
+                                HYDRATION_TIMEOUT.as_secs() / 60
+                            ),
+                        ));
+                    }
+                    sandbox = get(provider, &id)?;
+                }
             }
         }
     };
@@ -107,18 +136,18 @@ pub fn run(ctx: &Context, args: &StopArgs) -> Result<u8, AppError> {
             );
             if let stuck::StopCheck::Stuck { reason, since } = look {
                 // Never forced here: the user asked for a stop that keeps
-                // the disk. The next look past the member limit forces it.
+                // the disk.
                 stuck::record_since(&pool.store, &pool.project, &member, Some(since))?;
                 return Err(AppError::new(
                     "stop_timeout",
                     format!("{} ({id}) did not finish stopping: {reason}", member.name),
                 )
-                .with_hint(
-                    "`boatparty start` resumes it, which ends the stop without losing writes \
-                     when the provider can take the machine back; `boatparty status` or \
-                     `boatparty pool` forces a stop stuck for 15 minutes, which loses what was \
-                     written after its last completed snapshot",
-                ));
+                .with_hint(format!(
+                    "`boatparty start` resumes it, which ends the stop and keeps its writes \
+                     when boat can take the machine back; `boatparty stop --force {}` forces \
+                     the stop and discards what was written after its last completed snapshot",
+                    member.name
+                )));
             }
             if sandbox.state == SandboxState::Gone || !deadline.tick() {
                 return Err(AppError::new(
@@ -140,16 +169,22 @@ pub fn run(ctx: &Context, args: &StopArgs) -> Result<u8, AppError> {
             "ok": true,
             "project": pool.project,
             "stop_requested": requested,
+            "forced": args.force && requested,
             "member": member_json(&ctx.paths, &member, Some(&sandbox), &wctx.workspace.key()),
         }));
     } else {
-        let word = if requested { "stopping" } else { "already" };
+        let word = match (requested, args.force) {
+            (true, true) => "force-stopping",
+            (true, false) => "stopping",
+            (false, _) => "already",
+        };
         ctx.out.text(format_args!(
             "{} ({id}) {}",
             member.name,
             match (sandbox.state, word) {
                 (SandboxState::Stopped, _) => "stopped".to_string(),
                 (state, "already") => format!("was already {state}"),
+                (_, "force-stopping") => "is being force-stopped".to_string(),
                 (state, _) => state.to_string(),
             }
         ));

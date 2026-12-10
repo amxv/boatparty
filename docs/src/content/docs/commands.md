@@ -180,7 +180,7 @@ Creates or resumes this workspace's sandbox, waits until its files are fully res
 ### stop
 
 ```text
-boatparty stop [MEMBER] [--wait]
+boatparty stop [MEMBER] [--wait] [--force]
 ```
 
 Stops a sandbox, keeping its disk. MEMBER is a name or id; the default is this workspace's sandbox. Waits until the sandbox's files are fully restored first. Refused (`member_in_use`) while a command holds a lease. Rarely needed: sandboxes stop by themselves, and every later start counts against the account's limits.
@@ -188,6 +188,7 @@ Stops a sandbox, keeping its disk. MEMBER is a name or id; the default is this w
 | Option | Meaning |
 | --- | --- |
 | `--wait` | Also wait until the sandbox has stopped |
+| `--force` | Stop it at once, even if boat cannot save its disk: it keeps its last completed snapshot and everything written on it after that is lost. The way out of a stop that does not finish (`status` reports one as `stop stuck`); boatparty never forces a member's stop by itself |
 
 ### release
 

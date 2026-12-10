@@ -139,11 +139,12 @@ pub(crate) fn build(
                             member.name
                         ),
                     )
-                    .with_hint(
+                    .with_hint(format!(
                         "`boatparty start` resumes it, which ends a stuck stop without losing \
-                         writes when the provider can take the machine back; `boatparty status` \
-                         forces a stop stuck for 15 minutes",
-                    ));
+                         writes when boat can take the machine back; `boatparty stop --force {}` \
+                         forces it and discards those writes",
+                        member.name
+                    )));
                 }
             };
         }
@@ -720,13 +721,11 @@ fn force_builder(
         m.recovery.replace = Some(format!("its stop did not finish: {reason}"));
     });
     let forced = stuck::force(
-        &pool.store,
         pool.provider,
         ctx.out,
-        &pool.project,
-        builder,
+        &builder.name,
         sandbox,
-        reason,
+        &format!("is stuck stopping: {reason}"),
     );
     let outcome = match forced {
         Ok(()) => {

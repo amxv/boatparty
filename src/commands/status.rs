@@ -23,14 +23,8 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
     let listed = wait::retry(Duration::from_secs(60), wait::transient, || {
         wctx.provider.list_by_label(LABEL_PROJECT, &project)
     })?;
-    // A stop stuck past its limit is forced here, saying what that costs.
-    crate::pool::stuck::sweep(
-        &pool.store,
-        wctx.provider.as_ref(),
-        ctx.out,
-        &project,
-        &listed,
-    )?;
+    // Remember when each stop was first seen, so a stuck one is reported.
+    crate::pool::stuck::observe(&pool.store, &project, &listed)?;
     let state = pool.store.load()?;
     let current_base = state
         .project(&project)
@@ -230,12 +224,8 @@ pub fn run(ctx: &Context) -> Result<u8, AppError> {
                     .unwrap_or_default()
             ));
         }
-        if let Some(forced) = &member.recovery.forced_stop {
-            ctx.out.text(format_args!(
-                "  force-stopped at {} ({}); writes after its last completed snapshot were lost",
-                crate::runs::rfc3339(forced.at),
-                forced.reason
-            ));
+        if let Some(line) = stuck_line(member, sandbox.as_ref()) {
+            ctx.out.text(line);
         }
     }
     for sandbox in &untracked {
@@ -314,15 +304,50 @@ pub fn member_json(
             "forced": stop.forced,
         })),
         "stopping_since": member.recovery.stopping_since.map(crate::runs::rfc3339),
-        "forced_stop": member.recovery.forced_stop.as_ref().map(forced_json),
+        "stuck_stop": stuck_json(member, sandbox),
     })
 }
 
-/// A stop boatparty forced, as `--json` shows it.
-pub fn forced_json(forced: &crate::state::ForcedStop) -> Value {
+/// The member's stop when it is stuck: when it began and why.
+fn stuck(member: &Member, sandbox: Option<&Sandbox>) -> Option<(u64, String)> {
+    use crate::pool::stuck;
+    match stuck::check(
+        sandbox?,
+        member.recovery.stopping_since,
+        crate::system::now_ms(),
+        stuck::limit(member.role),
+        false,
+    ) {
+        stuck::StopCheck::Stuck { since, reason } => Some((since, reason)),
+        _ => None,
+    }
+}
+
+/// A stuck stop as `--json` shows it (`null` when there is none). The
+/// writes since `snapshot_at` are at risk; `force_command` forces the stop
+/// and discards them (`null` for the builder, which the next base build
+/// replaces).
+pub fn stuck_json(member: &Member, sandbox: Option<&Sandbox>) -> Value {
+    let Some((since, reason)) = stuck(member, sandbox) else {
+        return Value::Null;
+    };
     json!({
-        "at": crate::runs::rfc3339(forced.at),
-        "reason": forced.reason,
-        "snapshot_at": forced.snapshot_seconds.map(|s| crate::runs::rfc3339(s * 1000)),
+        "since": crate::runs::rfc3339(since),
+        "reason": reason,
+        "snapshot_at": sandbox
+            .and_then(|s| s.snapshot_seconds)
+            .map(|s| crate::runs::rfc3339(s * 1000)),
+        "force_command": (member.role != crate::state::Role::Builder)
+            .then(|| format!("boatparty stop --force {}", member.name)),
     })
+}
+
+/// A stuck stop in words, for `status` and `pool`.
+pub fn stuck_line(member: &Member, sandbox: Option<&Sandbox>) -> Option<String> {
+    let (_, reason) = stuck(member, sandbox)?;
+    Some(format!(
+        "  stop stuck: {reason}. Writes since its last completed snapshot{} are at risk; {}",
+        sandbox.map(crate::pool::stuck::kept).unwrap_or_default(),
+        crate::pool::stuck::advice(member)
+    ))
 }

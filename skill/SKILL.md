@@ -112,11 +112,13 @@ Every command that starts, resumes or adopts a member (including `shell`,
 take minutes. When another
 client is bringing up the member, its PID and step appear in the wait message.
 A degraded tunnel still allows direct SSH. Snapshot recovery for a stuck
-member can discard remote writes made since that snapshot. So can a forced
-stop: a stop boat cannot finish (its disk saves fail) is forced after 15
-minutes for members and 10 for the base builder, and the message says
-writes after the last completed snapshot are lost. A `base build` that
-fails with `stop_timeout` replaces its builder on the next build.
+member can discard remote writes made since that snapshot. A stop boat
+cannot finish (its disk saves fail) is never forced for a member:
+`status` reports it as `stop stuck`, and a command that needs the member
+fails with `stop_timeout`. Only run the `boatparty stop --force NAME` it
+names if the user agrees: it discards writes made on the sandbox after its
+last completed snapshot. A `base build` that fails with `stop_timeout`
+forced its builder and replaces it on the next build.
 
 ## Cautions
 

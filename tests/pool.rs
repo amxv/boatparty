@@ -1000,7 +1000,7 @@ fn failing_stop() -> Value {
 }
 
 #[test]
-fn status_forces_a_stuck_stop_and_the_next_bring_up_says_what_was_lost() {
+fn status_and_pool_report_a_stuck_stop_and_only_stop_force_forces_it() {
     let setup = Setup::new("stuck-status");
     let repo = setup.workspace("work");
     let machines = fakes(&[
@@ -1018,6 +1018,12 @@ fn status_forces_a_stuck_stop_and_the_next_bring_up_says_what_was_lost() {
         record("bx_old", "bp-app-1", Some(&repo)),
         record("bx_two", "bp-app-2", None),
     ]));
+    let stops = |boat: &FakeBoat| {
+        boat.requests()
+            .iter()
+            .filter(|r| r.method == "POST" && r.path.ends_with("/stop"))
+            .count()
+    };
     let output = setup
         .cmd(&boat, &repo)
         .args(["--json", "status"])
@@ -1025,20 +1031,6 @@ fn status_forces_a_stuck_stop_and_the_next_bring_up_says_what_was_lost() {
         .unwrap();
     let stderr = text(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("bp-app-1 (bx_old) is stuck stopping")
-            && stderr.contains("keeps failing (snapshot upload failed)")
-            && stderr.contains("anything written on it after that is lost"),
-        "{stderr}"
-    );
-    let stops: Vec<String> = boat
-        .requests()
-        .iter()
-        .filter(|r| r.method == "POST" && r.path.ends_with("/stop"))
-        .map(|r| r.path.clone())
-        .collect();
-    // A stop first seen now is only recorded.
-    assert_eq!(stops, ["/sandboxes/bx_old/stop"]);
     let status = parse_json(&output.stdout);
     let row = |name: &str| {
         status["members"]
@@ -1049,38 +1041,66 @@ fn status_forces_a_stuck_stop_and_the_next_bring_up_says_what_was_lost() {
             .unwrap()
             .clone()
     };
-    assert_eq!(row("bp-app-1")["stop"]["status"], "failing");
+    let stuck = row("bp-app-1")["stuck_stop"].clone();
     assert!(
-        row("bp-app-1")["forced_stop"]["reason"]
+        stuck["reason"]
             .as_str()
             .unwrap()
-            .contains("has been stopping for"),
-        "{status}"
+            .contains("keeps failing (snapshot upload failed)"),
+        "{stuck}"
     );
-    assert!(row("bp-app-1")["forced_stop"]["snapshot_at"].is_string());
-    assert!(row("bp-app-2")["forced_stop"].is_null());
+    assert_eq!(stuck["force_command"], "boatparty stop --force bp-app-1");
+    assert!(stuck["snapshot_at"].is_string(), "{stuck}");
+    assert_eq!(row("bp-app-1")["stop"]["status"], "failing");
+    // A stop first seen now is only recorded.
+    assert!(row("bp-app-2")["stuck_stop"].is_null(), "{status}");
     assert!(row("bp-app-2")["stopping_since"].is_string(), "{status}");
-    assert_eq!(machines.lock().unwrap()["bx_old"].state, "archived");
+    assert_eq!(stops(&boat), 0, "status forced a stop");
 
-    // The next command on it resumes the forced member and says so once.
-    let output = setup.cmd(&boat, &repo).arg("start").output().unwrap();
+    let output = setup.cmd(&boat, &repo).arg("status").output().unwrap();
+    let words = text(&output.stdout);
+    assert!(
+        words.contains("stop stuck:")
+            && words.contains("are at risk")
+            && words.contains("`boatparty stop --force bp-app-1`"),
+        "{words}"
+    );
+    let output = setup
+        .cmd(&boat, &repo)
+        .args(["--json", "pool"])
+        .output()
+        .unwrap();
+    let pool = parse_json(&output.stdout);
+    let members = pool["projects"][0]["members"].as_array().unwrap();
+    let first = members.iter().find(|m| m["name"] == "bp-app-1").unwrap();
+    assert_eq!(
+        first["stuck_stop"]["force_command"],
+        "boatparty stop --force bp-app-1"
+    );
+    assert_eq!(stops(&boat), 0, "pool forced a stop");
+    assert_eq!(machines.lock().unwrap()["bx_old"].state, "archiving");
+
+    // Forcing it is the user's choice, and says what it costs.
+    let output = setup
+        .cmd(&boat, &repo)
+        .args(["--json", "stop", "--force", "bp-app-1"])
+        .output()
+        .unwrap();
     let stderr = text(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(
-        stderr.contains("bp-app-1 was force-stopped at")
-            && stderr.contains("anything written on it after that is gone"),
+        stderr.contains("bp-app-1 (bx_old) is stopping; forcing it to stop")
+            && stderr.contains("anything written on it after that is lost"),
         "{stderr}"
     );
-    let member = &setup.state()["projects"]["app"]["members"][0];
-    assert!(member["recovery"].get("forced_stop").is_none(), "{member}");
-    assert!(
-        member["recovery"].get("stopping_since").is_none(),
-        "{member}"
-    );
+    let report = parse_json(&output.stdout);
+    assert_eq!(report["forced"], true, "{report}");
+    assert_eq!(stops(&boat), 1);
+    assert_eq!(machines.lock().unwrap()["bx_old"].state, "archived");
 }
 
 #[test]
-fn a_bring_up_resumes_a_stuck_stop_and_forces_only_one_the_provider_refuses() {
+fn a_bring_up_resumes_a_stuck_stop_and_fails_without_forcing_one_boat_refuses() {
     for refuse in [false, true] {
         let setup = Setup::new(if refuse {
             "stuck-refused"
@@ -1097,9 +1117,12 @@ fn a_bring_up_resumes_a_stuck_stop_and_forces_only_one_the_provider_refuses() {
         }
         let boat = pool_boat(Arc::clone(&machines));
         setup.write_members(json!([record("bx_old", "bp-app-1", Some(&repo))]));
-        let output = setup.cmd(&boat, &repo).arg("start").output().unwrap();
+        let output = setup
+            .cmd(&boat, &repo)
+            .args(["--json", "start"])
+            .output()
+            .unwrap();
         let stderr = text(&output.stderr);
-        assert!(output.status.success(), "{refuse}: {stderr}");
         let steps: Vec<&str> = boat
             .requests()
             .iter()
@@ -1110,20 +1133,27 @@ fn a_bring_up_resumes_a_stuck_stop_and_forces_only_one_the_provider_refuses() {
             })
             .collect();
         if refuse {
-            // Refused while stopping, forced, then resumed from its snapshot.
-            assert_eq!(steps.first(), Some(&"resume"), "{steps:?}");
-            assert_eq!(
-                steps.iter().filter(|s| **s == "force").count(),
-                1,
-                "{steps:?}"
+            assert_eq!(output.status.code(), Some(125), "{stderr}");
+            let error = &parse_json(&output.stdout)["error"];
+            assert_eq!(error["code"], "stop_timeout", "{error}");
+            assert!(
+                error["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("boatparty does not force the stop"),
+                "{error}"
             );
-            assert_eq!(steps.last(), Some(&"resume"), "{steps:?}");
-            assert!(stderr.contains("is stuck stopping"), "{stderr}");
+            assert!(
+                stderr.contains("`boatparty stop --force bp-app-1`"),
+                "{stderr}"
+            );
+            assert_eq!(steps, ["resume"], "{steps:?}");
+            assert_eq!(machines.lock().unwrap()["bx_old"].state, "archiving");
         } else {
             // A resume ends the stop without losing writes.
+            assert!(output.status.success(), "{stderr}");
             assert_eq!(steps, ["resume"], "{stderr}");
-            assert!(!stderr.contains("stuck"), "{stderr}");
+            assert_eq!(machines.lock().unwrap()["bx_old"].state, "idle");
         }
-        assert_eq!(machines.lock().unwrap()["bx_old"].state, "idle");
     }
 }
