@@ -99,6 +99,10 @@ A new member has to receive the project, install dependencies and build from scr
 
 The sandbox resumed onto a new machine and its disk is being restored. boatparty waits for it to finish before syncing or running anything, prints `restored its files in Ns`, then continues. If the restore stops progressing for 10 minutes, boatparty recovers the sandbox automatically. See [Reliability and recovery](/docs/reliability).
 
+### "apt state inconsistent"
+
+A restore onto a new machine left the system's package database contradicting itself, which makes every `apt` install fail. boatparty checks once per boot and repairs it with `apt-get -f install --no-remove`; "repaired the apt state" means nothing is left to do. If it says the state is still inconsistent, run `boatparty shell -- sudo apt-get -f install` (the last attempt's output is in `~/.boatparty/packages.log` on the sandbox), then rerun. See [Reliability and recovery](/docs/reliability#when-a-sandbox-is-restoring-its-files).
+
 ### A sandbox was restarted or replaced
 
 ```text

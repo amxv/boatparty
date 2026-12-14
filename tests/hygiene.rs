@@ -1,5 +1,6 @@
 //! Restore hygiene on the runner: setup steps wait for a restore to finish,
-//! files a restore left to root go back to the user, a command's TMPDIR stays
+//! files a restore left to root go back to the user, an inconsistent apt
+//! state is named and repaired once per boot, a command's TMPDIR stays
 //! while a process it left running uses it, an ensure step's run must leave
 //! its check passing, and the Node.js presets' repairs repair.
 
@@ -235,6 +236,234 @@ fn an_ensure_run_that_leaves_its_check_failing_is_repaired_once_then_fails_the_s
         "{}",
         third.stderr
     );
+}
+
+/// Stand-ins for dpkg, dpkg-query, apt-get and sudo, driven by files in
+/// `dir`: `broken` makes `apt-get check` report dbus-x11's unmet
+/// dependencies, `half` makes `dpkg --audit` list a package dpkg left
+/// unconfigured, `stuck` makes `apt-get -f install` change nothing and
+/// `nosudo` takes passwordless sudo away. Every apt and dpkg call is logged.
+fn fake_packages(member: &Member, dir: &Path) -> PathBuf {
+    let log = dir.join("apt.log");
+    let d = dir.display();
+    let l = log.display();
+    tool(
+        member,
+        "dpkg-query",
+        "#!/bin/sh\nprintf 'install ok installed'\n",
+    );
+    tool(
+        member,
+        "dpkg",
+        &format!(
+            "#!/bin/sh\necho \"dpkg $*\" >> '{l}'\n\
+             case \"$1\" in\n\
+             --audit) if [ -f '{d}/half' ]; then\n\
+               echo 'The following packages are only half configured, probably due to problems'\n\
+               echo 'configuring them the first time.'\n\
+               echo ' libfoo               a library'\n\
+             fi ;;\n\
+             --configure) rm -f '{d}/half' ;;\n\
+             esac\n"
+        ),
+    );
+    tool(
+        member,
+        "apt-get",
+        &format!(
+            "#!/bin/sh\necho \"apt-get $* frontend=${{DEBIAN_FRONTEND:-}}\" >> '{l}'\n\
+             case \"$*\" in\n\
+             check*) if [ -f '{d}/broken' ]; then\n\
+               echo 'The following packages have unmet dependencies:'\n\
+               echo ' dbus-x11 : Depends: dbus-bin (= 1.14.10-4ubuntu4.1) but 1.14.10-4ubuntu4.2 is installed'\n\
+               echo '            Depends: libdbus-1-3 (= 1.14.10-4ubuntu4.1) but 1.14.10-4ubuntu4.2 is installed'\n\
+               echo \"E: Unmet dependencies. Try 'apt --fix-broken install' with no packages (or specify a solution).\"\n\
+               exit 100\n\
+             fi ;;\n\
+             *-f\\ install*) [ -f '{d}/stuck' ] || rm -f '{d}/broken' ;;\n\
+             install*) if [ -f '{d}/broken' ]; then echo 'E: Unmet dependencies.' >&2; exit 100; fi ;;\n\
+             esac\n"
+        ),
+    );
+    tool(
+        member,
+        "sudo",
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = -n ] && shift\n\
+             if [ -f '{d}/nosudo' ]; then echo 'sudo: a password is required' >&2; exit 1; fi\n\
+             case \"$1\" in find) exit 0 ;; esac\nexec \"$@\"\n"
+        ),
+    );
+    log
+}
+
+#[test]
+fn an_inconsistent_apt_state_is_named_and_repaired_once_per_boot() {
+    let scratch = TempDir::new("apt-state");
+    let dir = scratch.path();
+    let mut member = Member::new(
+        "apt",
+        "[[ensure]]\nname = \"libfoo\"\ncheck = \"test -f installed\"\n\
+         run = \"apt-get install -y libfoo && touch installed\"\n",
+    );
+    write(&member.local.join(".gitignore"), "ignored/\ninstalled\n");
+    let log = fake_packages(&member, dir);
+    member.set_env("BOATPARTY_RUNNER_PACKAGES", "1");
+    let calls = || lines(&log);
+    let checks = || {
+        calls()
+            .iter()
+            .filter(|c| c.starts_with("apt-get check") || c.starts_with("dpkg --audit"))
+            .count()
+    };
+    let repairs = || {
+        calls()
+            .into_iter()
+            .filter(|c| !c.starts_with("apt-get check") && !c.starts_with("dpkg --audit"))
+            .collect::<Vec<_>>()
+    };
+    write(&dir.join("broken"), "");
+
+    // Still restoring: nothing is checked, and an install fails as it did
+    // before the check existed.
+    member.set_env("BOATPARTY_RUNNER_HYDRATING", "1");
+    let run = member.run("echo ran");
+    assert_eq!(run.exit(), 100, "{}", run.stderr);
+    assert_eq!(checks(), 0, "{:?}", calls());
+    assert!(!run.stderr.contains("apt state"), "{}", run.stderr);
+    fs::remove_file(&log).unwrap();
+
+    // Restored: the state is named, repaired the way apt suggests, and the
+    // ensure step that installs a package runs on a working apt.
+    member.set_env("BOATPARTY_RUNNER_HYDRATING", "0");
+    let run = member.run("echo ran");
+    assert_eq!(run.exit(), 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "ran\n");
+    for line in [
+        "boatparty: apt state inconsistent after the machine started: dbus-x11\n\
+         boatparty:   dbus-x11 : Depends: dbus-bin (= 1.14.10-4ubuntu4.1) but 1.14.10-4ubuntu4.2 is installed\n",
+        "boatparty:   E: Unmet dependencies.",
+        "boatparty: repairing it with apt-get -f install --no-remove\n",
+        "boatparty: repaired the apt state in ",
+        "s: dbus-x11\n",
+    ] {
+        assert!(run.stderr.contains(line), "{line}: {}", run.stderr);
+    }
+    assert_eq!(run.events[0], "apt-repaired dbus-x11");
+    assert!(run.events.contains(&"preparing".to_string()));
+    let done = repairs();
+    assert_eq!(done.len(), 2, "{done:?}");
+    assert_eq!(
+        done[0],
+        "apt-get -f install -y -q --no-remove -o DPkg::Lock::Timeout=120 \
+         -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+         frontend=noninteractive"
+    );
+    assert!(done[1].starts_with("apt-get install -y libfoo"), "{done:?}");
+
+    // Once per boot: the next command asks apt nothing.
+    let before = calls().len();
+    let run = member.run("true");
+    assert_eq!(run.exit(), 0, "{}", run.stderr);
+    assert_eq!(calls().len(), before);
+    assert!(!run.stderr.contains("apt state"), "{}", run.stderr);
+
+    // A new boot whose state the repair cannot fix: apt's package lists are
+    // refreshed and the repair tried once more, then the state is reported
+    // as still broken, and the failing step names it as the likely cause.
+    member.set_env("BOATPARTY_RUNNER_BOOT_ID", "second-boot");
+    write(&dir.join("broken"), "");
+    write(&dir.join("stuck"), "");
+    fs::remove_file(member.remote().join("installed")).unwrap();
+    fs::remove_file(&log).unwrap();
+    let run = member.run("echo ran");
+    assert_eq!(run.exit(), 100, "{}", run.stderr);
+    assert!(run.stdout.is_empty(), "the command must not run");
+    assert_eq!(
+        run.events,
+        [
+            "apt-inconsistent dbus-x11",
+            "preparing",
+            "failed-step ensure.libfoo"
+        ]
+    );
+    assert_eq!(
+        repairs()
+            .iter()
+            .map(|c| c.split(' ').take(3).collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>(),
+        [
+            "apt-get -f install",
+            "apt-get update -q",
+            "apt-get -f install",
+            "apt-get install -y"
+        ]
+    );
+    for line in [
+        "boatparty: apt state still inconsistent after the repair: dbus-x11; apt installs fail until it is repaired",
+        "boatparty: ensure step libfoo failed (exit 100); the command did not run\n\
+         boatparty: note: the apt state is inconsistent (dbus-x11), which makes apt installs fail\n",
+    ] {
+        assert!(run.stderr.contains(line), "{line}: {}", run.stderr);
+    }
+
+    // Reported again before every command of that boot, never repaired twice.
+    fs::remove_file(&log).unwrap();
+    let run = member.run("true");
+    assert!(
+        run.stderr.contains(
+            "boatparty: apt state still inconsistent: dbus-x11 (sudo apt-get -f install repairs it;"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.events[0], "apt-inconsistent dbus-x11");
+    assert!(
+        repairs().iter().all(|c| !c.contains("-f install")),
+        "{:?}",
+        repairs()
+    );
+
+    // Repaired by hand: quiet again.
+    fs::remove_file(dir.join("broken")).unwrap();
+    let run = member.run("echo ran");
+    assert_eq!(run.exit(), 0, "{}", run.stderr);
+    assert!(!run.stderr.contains("apt state"), "{}", run.stderr);
+
+    // Packages dpkg left unconfigured are configured, and nothing else runs.
+    member.set_env("BOATPARTY_RUNNER_BOOT_ID", "third-boot");
+    fs::remove_file(dir.join("stuck")).unwrap();
+    write(&dir.join("half"), "");
+    fs::remove_file(&log).unwrap();
+    let run = member.run("true");
+    assert_eq!(run.exit(), 0, "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("boatparty: apt state inconsistent after the machine started: libfoo\n"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.events[0], "apt-repaired libfoo");
+    assert_eq!(
+        repairs(),
+        ["dpkg --configure -a --force-confdef --force-confold"]
+    );
+
+    // Without passwordless sudo it is only reported. (As root the runner
+    // needs no sudo.)
+    if id("-u") != "0" {
+        member.set_env("BOATPARTY_RUNNER_BOOT_ID", "fourth-boot");
+        write(&dir.join("broken"), "");
+        write(&dir.join("nosudo"), "");
+        let run = member.run("true");
+        assert!(
+            run.stderr
+                .contains("boatparty: repairing it needs root: run sudo apt-get -f install\n"),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(run.events[0], "apt-inconsistent dbus-x11");
+    }
 }
 
 /// A stand-in for Bun that installs like Bun does: each dependency of

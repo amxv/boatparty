@@ -72,6 +72,17 @@ While a sandbox is restoring:
 
 Once the files are complete, the first `run`, `serve` or `gate` of each boot gives back to the sandbox user every file under the home directory (and the checkout) that root owns: boat's restore has brought files back owned by root, which the user's tools then cannot change or remove (rustc, for one, could not clean up its incremental caches). This runs in the background with `sudo`, so no command waits for it.
 
+Before that first command the runner also checks the system's package state, once per boot: `dpkg --audit` for packages dpkg left unconfigured and `apt-get check` for unmet dependencies. A resume onto a new machine has come back with a package database that contradicts itself (some packages listed at a newer version than a package that depends on them exactly), and then every `apt` install fails. boatparty names the packages and repairs them the way apt suggests, with `dpkg --configure -a` and `apt-get -f install --no-remove`, which never removes a package:
+
+```text
+boatparty: apt state inconsistent after the machine started: dbus-x11
+boatparty:   dbus-x11 : Depends: dbus-bin (= 1.14.10-4ubuntu4.1) but 1.14.10-4ubuntu4.2 is installed
+boatparty: repairing it with apt-get -f install --no-remove
+boatparty: repaired the apt state in 10s: dbus-x11
+```
+
+If the repair does not fix it (or the sandbox user has no passwordless `sudo`), boatparty says so before every command of that boot and points at it when a setup or ensure step fails; it does not try again until the next boot. The check costs about half a second once per boot, and nothing on later commands. A machine without dpkg and apt is not checked.
+
 ### Waiting for another process
 
 When two commands need the same sandbox and one of them is already bringing it up, the other waits instead of starting a second bring-up, and tells you what it is waiting for:
@@ -168,6 +179,8 @@ Run summaries also report time spent waiting in the start queue and waiting for 
 | --- | --- | --- |
 | `SSH disconnected; reconnecting` | Your connection dropped; the command is still running | Nothing; wait |
 | `restoring: ... entries` | The sandbox moved to a new machine and is restoring | Nothing; the first command after a move is slow |
+| `apt state inconsistent ... repaired` | A restore left the package database contradicting itself, and boatparty repaired it | Nothing |
+| `apt state still inconsistent` | The repair did not fix it, so `apt` installs fail | Run `boatparty shell -- sudo apt-get -f install` and read what apt says |
 | `is stuck ... force-stopping` or `is broken ... deleting it` | The recovery ladder is fixing a stuck sandbox | Nothing; rerun anything that depended on very recent writes on the sandbox |
 | `stop stuck: ...` or `cannot start: its stop does not finish` | boat cannot save the disk, so the stop never finishes | Wait, or copy what you need from the sandbox and run `boatparty stop --force NAME` |
 | Exit 125 with `command lost` | The result is unknown | Check for side effects, then rerun |

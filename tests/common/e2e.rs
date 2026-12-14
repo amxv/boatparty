@@ -155,6 +155,8 @@ impl E2e {
             .env("BOATPARTY_RUNNER_STATE", self.remote().join(".boatparty"))
             .env("BOATPARTY_RUNNER_JOBS", self.root.path().join("jobs"))
             .env("BOATPARTY_RUNNER_HOME", self.remote())
+            // Never check or repair the apt state of the machine the tests run on.
+            .env("BOATPARTY_RUNNER_PACKAGES", "0")
             .env("PATH", path)
             .env_remove("FAKE_SSH_CHECK")
             .env_remove("BOATPARTY_SIGNED_URL_MIN_BYTES");

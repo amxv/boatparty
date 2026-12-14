@@ -8,7 +8,7 @@ This file is the contract for `--json`. Scripts, tools built on boatparty and th
 - Non-streaming commands print exactly one JSON document on stdout (pretty-printed, so read the whole of stdout). Success has `"ok": true`.
 - Streaming commands (`run`, `gate`, `serve`, `pipe`, `shell -- COMMAND`) print newline-delimited frames, one JSON object per line, in order:
   - `{"type": "stdout", "data": "..."}` and `{"type": "stderr", "data": "..."}` as output arrives. Output that is not valid UTF-8 travels as `"base64"` instead of `"data"`; a frame never splits a UTF-8 sequence.
-  - `{"type": "event", "event": "started"}` and the other runner events: `preparing` (setup or ensure steps start), `failed-step <section>.<name>`, `ready` (a `serve --ready-port` listens).
+  - `{"type": "event", "event": "started"}` and the other runner events: `preparing` (setup or ensure steps start), `failed-step <section>.<name>`, `ready` (a `serve --ready-port` listens), `apt-repaired <packages>` (the first command of a boot found the apt state inconsistent and repaired it) and `apt-inconsistent <packages>` (it is still inconsistent, so apt installs fail). `<packages>` lists the packages involved, space-separated, and may be empty.
   - Exactly one `{"type": "result", ...}`, always last.
 - A failure of boatparty itself is `{"ok": false, "error": {"code": "...", "message": "..."}}`, with `"type": "result"` for a streaming command, and exit status 125. `code` is stable (see [Error codes](#error-codes)); `message` is for people.
 - The exit status of a streaming command is the remote command's (the result's `exit_code`), 125 for a failure of boatparty, 130 or 143 after SIGINT or SIGTERM.

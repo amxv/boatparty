@@ -10,6 +10,10 @@ summary: User-facing release history.
 
 Every boatparty release, newest first, with what changed for users and anything to do when upgrading. To upgrade, run the installer again (see [Installation](/docs/installation#upgrading)).
 
+## Unreleased
+
+- A sandbox whose package database contradicts itself after a restore is now caught and repaired before the first command of each boot, instead of surfacing as a failure of the first step that installs a package. Resumes onto a new machine have come back with some packages listed at a newer version than a package that depends on them exactly, which broke every `apt` install. The runner runs `dpkg --audit` and `apt-get check` once per boot (about 0.5 s; later commands only read a marker), names the packages, and repairs them with `dpkg --configure -a` and `apt-get -f install --no-remove`, which never removes a package. `--json` runs carry an `apt-repaired` or `apt-inconsistent` event naming them, and a step that fails while the state is still broken says so. A `[[setup]]` step that ran `apt-get -f install` as a workaround can go.
+
 ## 0.8.0 - 2026-12-11
 
 - A command that starts close to its sandbox's auto-stop no longer runs into boat's idle stop. boatparty records every auto-stop deadline it sets; within 90 seconds of it (or half the idle length, when shorter), or past it, a command first moves the deadline and checks that the sandbox still runs, resuming it if boat already stopped it. Every other command keeps the warm path, with no call to boat before it starts.

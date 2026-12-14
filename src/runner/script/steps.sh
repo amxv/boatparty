@@ -70,6 +70,9 @@ run_step() {
   step_in_time "$section" "$name" || return $?
   if [[ "$rc" != 0 ]]; then
     echo "boatparty: $section step $name failed (exit $rc); the command did not run" >&2
+    if [[ -n "$packages_broken" ]]; then
+      echo "boatparty: note: the apt state is inconsistent ($packages_broken), which makes apt installs fail" >&2
+    fi
     failed_step="$section.$name"
     return "$rc"
   fi
@@ -247,6 +250,7 @@ prepare_command() {
   lock_checkout
   give_back_files || true
   heal_caches || echo "boatparty: checking the build caches failed" >&2
+  check_packages || echo "boatparty: checking the apt state failed" >&2
   run_setup || rc=$?
   if [[ "$rc" == 0 ]]; then run_ensure || rc=$?; fi
   if [[ "$rc" == 0 && -n "${bp_services:-}" && "$mode" != attached-run ]]; then

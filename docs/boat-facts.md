@@ -673,6 +673,21 @@ A second run, a boatparty member (`bx_cp8vaexp`, deleted afterwards) with `idle_
 
 **Conclusion:** the idle stop began about 5 s after `archiveAfter` and was complete 6 to 8 s after it. A stopped sandbox reports `stoppedAt`, and `archiveAfter` becomes `null`; both change back on resume (`stoppedAt: null`), so how long a member was stopped must be read before resuming it. boatparty records it as `stopped_seconds`. A resume 116 s after the stop reclaimed the kept machine. Every auto-stop deadline boatparty sets is now recorded locally, and a command within 90 s of it (or past it) confirms the member with boat before it starts.
 
+## A half-upgraded package database after a restore (2026-12-14)
+
+**Observed by another project's devops agent on boatparty 0.8.0, then reproduced on boatparty's own pool.** Three members of that project (`bx_gqsz3m2f`, `bx_tt7ydwuw`, `bx_ht953j8u`) each resumed onto a new machine (about 1.36M entries restored) with dpkg half-upgraded: `dbus-bin`, `dbus-daemon` and `libdbus-1-3` at `1.14.10-4ubuntu4.2`, `dbus-x11` (which depends on exactly the same version) still at `1.14.10-4ubuntu4.1`. `apt-get check` failed, so every apt install failed, which boatparty reported only as an ensure step (Playwright's `--with-deps`) failing 450 to 600 s into the run.
+
+The same day boatparty's own member `bx_mrk7fnet` (Ubuntu 24.04.4, 1,976 packages) resumed onto a new machine (112,581 entries restored, 60 s) in exactly that state:
+
+- `/var/log/apt/history.log` showed an `apt-get install ... lightdm-gtk-greeter openbox dbus-x11` at 12:19 that day, run by boat's image provisioning rather than by us (with other provisioning installs at 12:17 to 12:20), which upgraded the dbus packages to `4ubuntu4.2` and installed `dbus-x11` `4ubuntu4.2`. Yet `/var/lib/dpkg/status` on the new machine listed `dbus-x11` at `4ubuntu4.1`, while `/usr/bin/dbus-launch` (a `dbus-x11` file) had the same build time as the `4ubuntu4.2` `dbus-daemon`. The files and most of the database were the newer state; one package's record was the older one.
+- The only dpkg activity on the new machine before our first command was `startup packages configure` (a `dpkg --configure -a`) at the resume, 14:03:06, which rewrote `status` without changing a version. The machine's boot time (13:35) was earlier than the resume: boat starts the machine before it hands it to the sandbox.
+- `apt-get check` exits 100 as the sandbox user without `-o Debug::NoLocking=1` (it cannot take the dpkg lock), whatever the state. With it, 0.52 to 0.61 s as the user, 0.64 to 0.93 s through sudo (root also saves apt's cache file). `dpkg --audit`: about 20 ms.
+- `apt-get -f install -y --no-remove` upgraded only `dbus-x11` to `4ubuntu4.2` from the package lists already on the machine, in 10 s, and `apt-get check` passed after.
+
+**Inference, not confirmed with boat:** boat's restore can combine `/var/lib/dpkg/status` from a different moment than the files it describes, or merge it with the image's, so a package the image provisioning upgraded can be listed at its old version. Whatever the cause, the repair apt suggests fixes it.
+
+**What boatparty does with this.** Before the first command of each boot (once the restore is complete and the database reads whole), the runner runs `dpkg --audit` and `apt-get check`; a warm command only compares a marker with the boot id (8 ms measured on the sandbox). An inconsistent state is named, repaired with `dpkg --configure -a` and `apt-get -f install --no-remove` (refreshing the lists once if needed), and reported with the events `apt-repaired` or `apt-inconsistent`. On a consistent machine the check costs about 0.5 s once per boot, measured on `bx_mrk7fnet` after the repair. On a scratch sandbox (`bx_z383g2rc`, created, then deleted) whose `acl` record was edited to depend on an older `libacl1`, the first `run --json` named it, repaired it in 10 s and carried the event `apt-repaired acl`; warm `run` prep stayed at a median 1.01 s, the same as 0.8.0 on the same sandbox.
+
 ## Kept machine, restores and stops: observed by gg-desktop (2026-11-28 to 2026-12-10)
 
 Observed by gg-desktop's remote CLI and reported in its commits and docs (the commit is named for each); not measured by boatparty unless the section above says so. Check a fact with a probe of our own before code depends on it, the first one especially.

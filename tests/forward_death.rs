@@ -65,7 +65,7 @@ while (($#)); do
 done
 local_ssh="$TEST_ROOT/bin/ssh-local"
 if ((${#forwards[@]} == 0)); then exec "$local_ssh" "${args[@]}"; fi
-printf -v remote '%q ' env "BOATPARTY_RUNNER_REPO=$BOATPARTY_RUNNER_REPO" "BOATPARTY_RUNNER_STATE=$BOATPARTY_RUNNER_STATE" "$local_ssh" "${args[@]}"
+printf -v remote '%q ' env "BOATPARTY_RUNNER_REPO=$BOATPARTY_RUNNER_REPO" "BOATPARTY_RUNNER_STATE=$BOATPARTY_RUNNER_STATE" BOATPARTY_RUNNER_PACKAGES=0 "$local_ssh" "${args[@]}"
 exec /usr/bin/ssh -F /dev/null -T -o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes \
   -o "UserKnownHostsFile=$TEST_ROOT/known_hosts" -o StrictHostKeyChecking=yes \
   -i "$TEST_ROOT/key" -p "$TEST_PORT" "${forwards[@]}" 127.0.0.1 "$remote"

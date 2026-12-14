@@ -49,7 +49,8 @@
 # BOATPARTY_RUNNER_SHM (the RAM directory), BOATPARTY_RUNNER_BOOT_ID and
 # BOATPARTY_RUNNER_HYDRATING (1 or 0) and BOATPARTY_RUNNER_HOME (the home
 # directory whose root-owned files go back to the user) stand in for the
-# machine's.
+# machine's; BOATPARTY_RUNNER_PACKAGES=0 skips the check of the machine's
+# apt state (see "package state").
 #
 # History: in "head" mode the client sends HEAD's commit and complete tree
 # but none of its parents, and the checkout records HEAD as a shallow

@@ -109,6 +109,9 @@ impl RunnerHost for LocalRunner {
             // The machine's own answers would depend on where tests run.
             .env("BOATPARTY_RUNNER_HYDRATING", "0")
             .env("BOATPARTY_RUNNER_BOOT_ID", "test-boot")
+            // The package state of the machine the tests run on is not under
+            // test; tests that check it turn this back on.
+            .env("BOATPARTY_RUNNER_PACKAGES", "0")
             // Files given back to the user after a restore: never the real
             // home of the machine the tests run on.
             .env("BOATPARTY_RUNNER_HOME", self.repo.parent().unwrap());
