@@ -10,7 +10,7 @@ boatparty is a single executable. The installers download it from the project's 
 
 | Platform | Architectures | Installer |
 | --- | --- | --- |
-| macOS | Apple silicon (arm64), Intel (x86_64) | `install.sh` with `curl` |
+| macOS | Apple silicon (arm64) | `install.sh` with `curl` |
 | Linux | x86_64, aarch64 (glibc 2.28 or newer) | `install.sh` with `curl` |
 | Windows | x64, Arm64 | `install.ps1` with PowerShell |
 

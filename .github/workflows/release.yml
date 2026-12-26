@@ -110,22 +110,20 @@ jobs:
       - name: Install the pinned Rust toolchain and targets
         run: |
           rustup toolchain install
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustup target add aarch64-apple-darwin
       - name: Test
         run: cargo test --locked --no-fail-fast
       - name: Build and package
         run: |
           mkdir -p dist
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --locked --target "$target"
-            # Apple's linker signs arm64 output ad hoc but not x86_64.
-            codesign --force --sign - "target/$target/release/boatparty"
-            codesign --verify "target/$target/release/boatparty"
-            scripts/release/package.sh "${{ needs.plan.outputs.version }}" "$target" \
-              "target/$target/release/boatparty" dist
-          done
-          file target/*/release/boatparty
-          ./target/aarch64-apple-darwin/release/boatparty --version
+          target=aarch64-apple-darwin
+          cargo build --release --locked --target "$target"
+          codesign --force --sign - "target/$target/release/boatparty"
+          codesign --verify "target/$target/release/boatparty"
+          scripts/release/package.sh "${{ needs.plan.outputs.version }}" "$target" \
+            "target/$target/release/boatparty" dist
+          file "target/$target/release/boatparty"
+          "./target/$target/release/boatparty" --version
       - uses: actions/upload-artifact@v7
         with:
           name: dist-macos

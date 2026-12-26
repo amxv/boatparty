@@ -11,9 +11,9 @@
 # ~/.boatparty-tools on the member, which survives stops and resumes.
 #
 # Usage: scripts/boat-build-macos.sh [options]
-#   --target TRIPLE   aarch64-apple-darwin (default) or x86_64-apple-darwin
 #   --out PATH        where to put the binary (default:
-#                     target/boat-darwin/boatparty-<target> in this worktree)
+#                     target/boat-darwin/boatparty-aarch64-apple-darwin in
+#                     this worktree)
 #
 # Uses the boatparty binary in $BOATPARTY (default: `boatparty` on PATH, else
 # ~/.local/bin/boatparty) with the caller's BOATPARTY_HOME (default: the shared login), and
@@ -30,16 +30,11 @@ die() { echo "boat-build-macos: $*" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --target) [ $# -ge 2 ] || die "--target needs a value"; target="$2"; shift 2 ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; out="$2"; shift 2 ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
 done
-case "$target" in
-  aarch64-apple-darwin|x86_64-apple-darwin) ;;
-  *) die "unsupported target: $target" ;;
-esac
 
 if [ -n "${BOATPARTY:-}" ]; then
   bp="$BOATPARTY"
@@ -89,6 +84,6 @@ if command -v codesign >/dev/null 2>&1; then
 fi
 mv -f "$tmp" "$out"
 echo "boat-build-macos: $out" >&2
-if [ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ] && [ "$target" = aarch64-apple-darwin ]; then
+if [ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ]; then
   "$out" --version >&2
 fi

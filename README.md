@@ -35,7 +35,7 @@ flowchart LR
 
 ## Install
 
-**macOS or Linux** (arm64 or x86_64), with `git`, `ssh` and `ssh-keygen` on `PATH`:
+**macOS** (Apple silicon) **or Linux** (arm64 or x86_64), with `git`, `ssh` and `ssh-keygen` on `PATH`:
 
 ```bash
 curl -fsSL https://boatparty.ashray.xyz/install.sh | sh

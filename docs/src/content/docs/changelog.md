@@ -13,6 +13,7 @@ Every boatparty release, newest first, with what changed for users and anything 
 ## Unreleased
 
 - A sandbox whose package database contradicts itself after a restore is now caught and repaired before the first command of each boot, instead of surfacing as a failure of the first step that installs a package. Resumes onto a new machine have come back with some packages listed at a newer version than a package that depends on them exactly, which broke every `apt` install. The runner runs `dpkg --audit` and `apt-get check` once per boot (about 0.5 s; later commands only read a marker), names the packages, and repairs them with `dpkg --configure -a` and `apt-get -f install --no-remove`, which never removes a package. `--json` runs carry an `apt-repaired` or `apt-inconsistent` event naming them, and a step that fails while the state is still broken says so. A `[[setup]]` step that ran `apt-get -f install` as a workaround can go.
+- Intel Macs are no longer supported: boatparty needs a Mac with Apple silicon. On an Intel Mac an installed copy keeps working, and the installer leaves it as it is.
 
 ## 0.8.0 - 2026-12-11
 

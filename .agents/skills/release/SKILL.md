@@ -10,7 +10,7 @@ allowed-tools: Bash, Read, Write, Edit
 
 - Releases run only on GitHub-hosted runners, never on boat or the developer's machine.
 - Linux x86_64 and aarch64 are tested and built on `ubuntu-latest` with cargo-zigbuild against glibc 2.28.
-- macOS arm64 and x86_64 are tested and built natively on `macos-latest`; they are signed ad hoc.
+- macOS arm64 is tested and built natively on `macos-latest` and signed ad hoc. Intel Macs are not supported.
 - Windows x64 and Arm64 are built on `windows-latest`, with native x64 tests against a Linux SSH server. Windows users install with the PowerShell installer at `https://boatparty.ashray.xyz/install.ps1`.
 - The release holds `boatparty-<version>-<target>.tar.gz` for Unix, matching `.zip` archives for Windows, `install.sh`, `install.ps1` and `SHA256SUMS`.
 

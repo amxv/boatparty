@@ -11,7 +11,7 @@
 #                   ~/.local/bin)
 #
 # Downloads with curl from the public GitHub release URLs; nothing else is
-# needed. Supports macOS and Linux on arm64 and x86_64. The archive is checked
+# needed. Supports macOS on Apple silicon, and Linux on arm64 and x86_64. The archive is checked
 # against the release's SHA256SUMS before anything is installed, and the
 # binary is replaced in one rename. Running it again upgrades.
 set -eu
@@ -48,9 +48,13 @@ case "$(uname -m)" in
   x86_64 | amd64) arch=x86_64 ;;
   *) die "unsupported CPU: $(uname -m)" ;;
 esac
-# A shell running under Rosetta reports x86_64; prefer the native binary.
-if [ "$os" = apple-darwin ] && [ "$arch" = x86_64 ] \
-  && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
+# A shell running under Rosetta reports x86_64 too, so ask for the chip itself.
+if [ "$os" = apple-darwin ] && [ "$arch" = x86_64 ]; then
+  if [ "$(PATH="$PATH:/usr/sbin" sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
+    [ -x "$dir/boatparty" ] || die "boatparty needs a Mac with Apple silicon"
+    say "no newer version is available for Intel Macs; $dir/boatparty is unchanged"
+    exit 0
+  fi
   arch=aarch64
 fi
 target="$arch-$os"
